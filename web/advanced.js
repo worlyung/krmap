@@ -1,8 +1,8 @@
 /* 보고서·비교·연도·설명 요소. 브라우저와 Node에서 같은 장면을 만든다. */
 (function(root, factory) {
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./render.js"), require("./datafill.js"), require("./infographic.js"));
-  else root.KRMapAdvanced = factory(root.KRMapRender, root.KRMapData, root.KRMapInfographic);
-})(typeof self !== "undefined" ? self : this, function(R, X, I) {
+  if (typeof module === "object" && module.exports) module.exports = factory(require("./render.js"), require("./datafill.js"), require("./infographic.js"), require("./relief.js"), require("./charts.js"));
+  else root.KRMapAdvanced = factory(root.KRMapRender, root.KRMapData, root.KRMapInfographic, root.KRMapRelief, root.KRMapCharts);
+})(typeof self !== "undefined" ? self : this, function(R, X, I, L, G) {
   const clone = s => JSON.parse(JSON.stringify(Object.assign({}, s, { labelPick: [...(s.labelPick || [])] })));
   const ink = "#23354D";
   const text = (sc, value, x, y, size, fill) => sc.texts.push({text:String(value),x,y,size,weight:500,fill:fill || ink,anchor:"start",role:"heading"});
@@ -45,7 +45,7 @@
     const dr=St.dataResult(D,S,ctx), statuses=dr && dr.statuses || {};
     for(const p of sc.polys) {
       if(p.group === "shadow" || p.group === "context")continue;
-      if(statuses[p.lv+":"+p.id]==="missing") hatch(sc,p,"#9AA5B1");
+      if(!sc.relief && statuses[p.lv+":"+p.id]==="missing") hatch(sc,p,"#9AA5B1");
     }
     const u=sc.width/1600;
     const center = key => {
@@ -60,6 +60,7 @@
       if(pos.some(v=>!isFinite(v)))throw new Error("설명 위치를 확인하세요");
       if(a.type==="radius") {
         if(S.layout!=="real")throw new Error("반경 원은 실제 지도에서만 사용할 수 있습니다");
+        if(sc.relief)throw new Error("반경 원은 3D 높이와 함께 쓸 수 없습니다");
         if(!(a.km>0&&a.km<=500))throw new Error("반경은 0 초과 500km 이하로 입력하세요");
         let c=pos;
         if(a.region){const [lv,id]=a.region.split(":");c=sc.projectPoint(D[lv][id].lp);}
@@ -101,6 +102,12 @@
       const res=X.resolve(D,ds,St.drawnLevels(D,S),R.sidoShort,S.mappings);
       return cuts([...St.visibleKeys(D,S)].filter(k=>!(S.excluded||[]).includes(k)&&res.recs[k]).flatMap(k=>columns.map(c=>c.get(res.recs[k]))),S.data.steps);
     };
+    const graphs = (sc,st) => G.decorate(sc,D,st,ctx,St,(width || 1600)/1600);
+    // 여러 장의 기둥 높이를 견줄 수 있게 가장 큰 값을 함께 쓴다
+    const commonMax = columns => {
+      const res=X.resolve(D,ds,St.drawnLevels(D,S),R.sidoShort,S.mappings);
+      return Math.max(0,...[...St.visibleKeys(D,S)].filter(k=>!(S.excluded||[]).includes(k)&&res.recs[k]).flatMap(k=>columns.map(c=>c.get(res.recs[k]))).filter(v=>typeof v==="number"&&isFinite(v)));
+    };
     if(S.compare && S.compare.enabled) {
       if(!ds)throw new Error("비교할 표를 먼저 넣어 주세요");
       const a=column(ds,S.compare.before),b=column(ds,S.compare.after);
@@ -108,13 +115,13 @@
       const names=[a.name,b.name];
       if(S.compare.difference!==false){variants.push({t:"diff",a:a.id,b:b.id});names.push("증감 (후 − 전)");}
       const common=S.data.cuts && S.data.cuts.length?S.data.cuts:commonCuts([a,b]);
-      const frames=variants.map((by,i)=>{const st=St.mergeState(St.defaultState(),clone(S));st.compare.enabled=false;st.timeline.enabled=false;st.report.enabled=false;st.data.by=by;st.data.labels=[];st.data.cuts=i===2?[]:common;if(i===2)st.data.palette="diverge";st.heading.title=names[i];st.aspect=1;return build(D,st,St.createContext({stats:ctx.stats,bigText:ctx.bigText,emdReady:ctx.emdReady}),800,St);});
+      const frames=variants.map((by,i)=>{const st=St.mergeState(St.defaultState(),clone(S));st.compare.enabled=false;st.timeline.enabled=false;st.report.enabled=false;st.graphs={on:[]};st.data.by=by;st.data.labels=[];st.data.cuts=i===2?[]:common;if(i===2)st.data.palette="diverge";if(st.data.symbol==="height"){if(i===2)st.data.symbol="fill";else st.data.heightMax=commonMax([a,b]);}st.heading.title=names[i];st.aspect=1;return build(D,st,St.createContext({stats:ctx.stats,bigText:ctx.bigText,emdReady:ctx.emdReady}),800,St);});
       const out={width:width || 1600,height:0,polys:[],lines:[],texts:[],bg:S.fillBg?S.colors.bg:null,title:S.heading.title || "전후 비교",tiles:S.layout!=="real"};
       const w=out.width/frames.length,gap=12,top=60*out.width/1600;
       frames.forEach((f,i)=>{const k=(w-gap)/f.width,part=move(f,k,i*w+gap/2,top);for(const key of ["polys","lines","texts"])out[key].push(...part[key]);out.height=Math.max(out.height,f.height*k+top);});
       text(out,out.title,20,25*out.width/1600,28*out.width/1600);
-      if(S.report.enabled){const st=St.mergeState(St.defaultState(),clone(S));st.annotations=[];st.infographic={};st.data.statuses=false;st.data.by={t:"col",c:b.id};return decorate(out,D,st,ctx,St);}
-      return out;
+      if(S.report.enabled){const st=St.mergeState(St.defaultState(),clone(S));st.annotations=[];st.infographic={};st.data.statuses=false;st.data.by={t:"col",c:b.id};return graphs(decorate(out,D,st,ctx,St),S);}
+      return graphs(out,S);
     }
     let st=S;
     if(S.timeline && S.timeline.enabled && S.timeline.columns.length) {
@@ -123,9 +130,11 @@
       const i=Math.max(0,Math.min(cs.length-1,S.timeline.index || 0));
       st.data.by={t:"col",c:cs[i].id};st.data.labels=[cs[i].id];
       if(!st.data.cuts.length)st.data.cuts=commonCuts(cs);
+      if(st.data.symbol==="height")st.data.heightMax=commonMax(cs);
       st.heading.title=(S.heading.title?S.heading.title+" · ":"")+cs[i].name;
     }
-    return decorate(R.buildScene(D,St.sceneOptions(D,st,ctx,width)),D,st,ctx,St);
+    const o=St.sceneOptions(D,st,ctx,width),flat=R.buildScene(D,o);
+    return graphs(decorate(o.relief?L.apply(flat,o.relief):flat,D,st,ctx,St),st);
   }
   function html(frames,title) {
     const payload=JSON.stringify(frames.map(f=>({label:f.label,svg:R.toSVG(f.scene)}))).replace(/</g,"\\u003c");

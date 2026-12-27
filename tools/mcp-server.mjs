@@ -101,6 +101,7 @@ const SPEC_HELP = `지도 설정(spec). 자주 쓰는 칸:
 - 핀: pins=[{name, address | lat,lng, category}] 또는 붙여넣은 표, geocode=false, pinStyle={shape:"물방울"|"점"|"네모", color, size, labels}, colorByPins
 - 이름 자리: labelPlace "auto"(지역 안, 안 들어가면 지시선) | "side"(양옆 줄로 모두 빼기), leaders=false 면 안 들어가는 이름 생략
 - 원 크기: bubbles=true (인구·매출·지점 수 같은 개수는 면 색보다 원 크기), bubbleScale
+- 3D 높이: height3d=true (값만큼 솟은 기둥 지도, 0 이하는 바닥), yaw 방향 -180~180(기본 -20), tilt 기울기 20~85(기본 45), heightScale 0.2~2, heightStyle "지역 기둥"|"막대"|"뾰족탑"|"떠 있는 판"|"같은 두께"(음수·비율용)
 - 확대 상자: 전국 시군구 지도에서 insets=true 또는 ["서울","부산","대구","인천","광주","대전","울산"]
 - 여러 장(PPTX 하나에 슬라이드 여러 장): each="시도" | {in:"충청남도", unit:"시군구"} | {regions:[...]} 또는 slides=[{...},{...}]. 제목의 {지역} 은 지역 이름으로
 - 색: baseColor="#13A07F"(색 하나로 색 조합 전체, darkBase=true 면 어두운 바탕), palette "theme"|"themeDiverge"
@@ -108,6 +109,7 @@ const SPEC_HELP = `지도 설정(spec). 자주 쓰는 칸:
 - 통계 MCP 결과: data={rows:[{지역:"광진구", 값:31.2}, ...], by:"값"}, source="통계청 KOSIS, 표이름(DT_…)" (출처 문구로 들어감)
 - 인포그래픽: infographic={arrows:{enabled:true,first:"후보 A",second:"후보 B",scale:1,unit:"%p"},bars:{enabled:true,columns:["후보 A","후보 B"],sort:"value",unit:"%"}}. 배경색(data.by)과 독립. 화살표는 차이의 방향·길이, 막대는 0 이상 실제 값. docs/infographic.md 참고.
 - 지도 옆 차트: charts=true | ["rank","distribution"] | [{type:"rank",top:10,takeaway:"…"}], chartHighlight="화성시". 숫자로 칠한 지도에서만. 지도와 같은 값·색으로 순위 막대와 전국 분포(ztd-charts)를 오른쪽에 붙인다
+- 분석 그래프: graphs=true | ["순위","전국 속 위치","관계 보기","늘고 준 곳","구성 비교","쏠림 보기","한눈 표","두 곳 비교","아이콘 순위","100명으로 보기","숫자 카드"] | [{type:"관계 보기",x:"20~39세 비율",y:"60세 이상 비율",size:"총인구"},{type:"구성 비교",columns:[...]},{type:"두 곳 비교",a:"천안시",b:"청양군",columns:[...]},{type:"아이콘 순위",value:"총인구",icon:"축제"}], chartHighlight. 지도 오른쪽에 붙고 PPTX 에서도 편집할 수 있는 도형
 - 기타: sido17(광주·전남 나눔), splitGu(일반구 나눔), fontScale, lineScale, shadow, background
 - 추가: cuts=[10,20,30](고정 색 경계), mappings={"별칭":"sido:30"}, statuses=true, excluded=["sido:11"], compare={before:"2024",after:"2025",difference:true}, timeline={columns:["2024","2025"],index:0}, report={title:"요약",summary:"설명"}, annotations=[{type:"text",region:"sido:30",text:"설명"},{type:"arrow",region:"sido:30",to:"sido:36"},{type:"radius",region:"sido:30",km:10}]. 비교와 연도는 하나씩 사용. data.file은 xlsx도 지원하며 sheet,regionColumn,valueColumns로 선택.
 웹 도구에서 "작업 저장"한 파일 내용({state, fileText})을 그대로 넣어도 된다. 모든 칸은 map_spec_reference 로 볼 수 있다.`;

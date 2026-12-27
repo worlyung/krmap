@@ -166,12 +166,12 @@
     }
     return out.length >= 3 ? out : null;
   }
-  /** 닫힌 고리를 사각형 안쪽 선분들(열린 polyline 목록)로 자른다. */
-  function clipOutline(pts, x0, y0, x1, y1) {
+  /** 닫힌 고리(open 이면 열린 선)를 사각형 안쪽 선분들(열린 polyline 목록)로 자른다. */
+  function clipOutline(pts, x0, y0, x1, y1, open) {
     const lines = [];
     let cur = null;
     const n = pts.length;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < (open ? n - 1 : n); i++) {
       const a = pts[i], b = pts[(i + 1) % n];
       let t0 = 0, t1 = 1;
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -196,7 +196,7 @@
       if (t1 < 1) cur = null;
     }
     // 고리 시작점이 안쪽이면 처음과 끝 조각을 잇는다
-    if (lines.length > 1) {
+    if (!open && lines.length > 1) {
       const first = lines[0], last = lines[lines.length - 1];
       const lp = last[last.length - 1], fp = first[0];
       if (lp[0] === fp[0] && lp[1] === fp[1]) {
@@ -591,11 +591,14 @@
     scene.scale = s; // 데이터 좌표 1 단위 = s px
     scene.tiles = !!L;
     scene.tileGrid = L;
-    const view = [x0, y0, x1, y1];
+    // 3D 높이는 지도를 돌리고 눕히므로 배경을 화면 밖까지 넉넉히 마련한다 (자르기는 relief.js)
+    const more = o.relief ? Math.hypot(W, H / Math.sin((Math.max(20, Math.min(85, o.relief.tilt || 45)) * Math.PI) / 180)) * 0.8 : 0;
+    const view = [x0 - more / s, y0 - more / s, x1 + more / s, y1 + more / s];
     const tf = (p) => [(p[0] - x0) * s, (p[1] - y0) * s];
     scene.projectPoint = tf;
     // 흐린 배경·시도 경계선은 제목 아래, 출처 위까지만 그린다
     const cy0 = headPx, cy1 = H - footPx;
+    scene.frame = [lgLeft ? room : 0, cy0, W - (lgLeft ? 0 : room), cy1]; // 제목 · 범례 · 출처를 뺀 자리 (3D 높이가 쓴다)
     const minStep = 0.35; // px — 이보다 가까운 점은 생략
     const ringsOf = (lv, id, f) => (inTiles(lv, id) ? [[tileRing(L, K(lv, id), o.tileGap)]] : decode(f));
     const project = (f, d, lv, id) =>
@@ -643,9 +646,9 @@
       const rings = [];
       const outl = [];
       for (const poly of projectClean(f, null, lv, k)) {
-        const cp = poly.map((r) => clipRing(r, 0, cy0, W, cy1)).filter(Boolean);
+        const cp = poly.map((r) => clipRing(r, -more, cy0 - more, W + more, cy1 + more)).filter(Boolean);
         if (cp.length) rings.push(cp);
-        for (const r of poly) outl.push(...clipOutline(r, 0, cy0, W, cy1));
+        for (const r of poly) outl.push(...clipOutline(r, -more, cy0 - more, W + more, cy1 + more));
       }
       if (rings.length) scene.polys.push({ lv, id: k, name: f.full, rings, fill: C.context, stroke: null, width: 0, group: "context" });
       if (outl.length) scene.lines.push({ lines: outl, stroke: C.line, width: base * 1.2, group: "context" });
@@ -746,7 +749,7 @@
         for (const k in D.sido) {
           const f = D.sido[k];
           if (!bbHit(f.bb, view)) continue;
-          for (const poly of project(f)) for (const r of poly) lines.push(...clipOutline(r, 0, cy0, W, cy1));
+          for (const poly of project(f)) for (const r of poly) lines.push(...clipOutline(r, -more, cy0 - more, W + more, cy1 + more));
         }
       }
       if (lines.length) scene.lines.push({ lines, stroke: C.sidoLine, width: base * (L ? 3 : 1.7), group: "sido" });
@@ -854,6 +857,7 @@
       const f = D[lv][id];
       const st = styles[K(lv, id)] || {};
       if (st.hideLabel) return;
+      if (o.relief) force = true; // 3D 높이는 윗면으로 올린 뒤에 겹침을 따진다 (relief.js)
       const d = offOf(lv, id);
       const lp = lpOf(lv, id);
       const p = tf([lp[0] + d[0], lp[1] + d[1]]);
@@ -1145,11 +1149,11 @@
             ring.push([p[0] + r * Math.cos(a), cy + r * Math.sin(a)]);
           }
         }
-        scene.polys.push({ name: "지점 " + (pin.label || ""), rings: [[ring]], fill: pin.color || ps.color || "#E5484D", stroke: "#FFFFFF", width: base * 1.6, group: "pin" });
-        if (ps.shape !== "dot" && ps.shape !== "square") scene.polys.push({ name: "지점 점", rings: [[circle(p[0], p[1] - r * 1.9, r * 0.38, 16)]], fill: "#FFFFFF", stroke: null, width: 0, group: "pin" });
+        scene.polys.push({ name: "지점 " + (pin.label || ""), rings: [[ring]], fill: pin.color || ps.color || "#E5484D", stroke: "#FFFFFF", width: base * 1.6, group: "pin", pinAt: p, pinKeys: keys });
+        if (ps.shape !== "dot" && ps.shape !== "square") scene.polys.push({ name: "지점 점", rings: [[circle(p[0], p[1] - r * 1.9, r * 0.38, 16)]], fill: "#FFFFFF", stroke: null, width: 0, group: "pin", pinAt: p, pinKeys: keys });
         if (ps.labels !== false && pin.label) {
           const ty = ps.shape === "dot" || ps.shape === "square" ? p[1] : p[1] - r * 1.9;
-          scene.texts.push({ x: p[0] + r * 1.15, y: ty, text: pin.label, size: fs * 0.62 * (ps.labelScale || 1), weight: 700, fill: C.text, halo: true, anchor: "start", role: "pin" });
+          scene.texts.push({ x: p[0] + r * 1.15, y: ty, text: pin.label, size: fs * 0.62 * (ps.labelScale || 1), weight: 700, fill: C.text, halo: true, anchor: "start", role: "pin", pinAt: p, pinKeys: keys });
         }
       }
     }
@@ -1374,7 +1378,7 @@
   }
 
   const GROUPS = [
-    ["context", "배경"], ["extrude", "입체"], ["all", "지역"], ["neighbor", "주변"], ["shadow", "그림자"], ["picked", "선택"], ["inner", "대상_내부"], ["target", "대상"], ["sido", "시도경계"], ["bubble", "원"], ["leader", "지시선"], ["inset", "확대"],
+    ["context", "배경"], ["relief", "3D 높이"], ["extrude", "입체"], ["all", "지역"], ["neighbor", "주변"], ["shadow", "그림자"], ["picked", "선택"], ["inner", "대상_내부"], ["target", "대상"], ["sido", "시도경계"], ["bubble", "원"], ["leader", "지시선"], ["inset", "확대"],
     ["dots", "도트"], ["annotation", "설명요소"],
   ];
 
@@ -1396,6 +1400,7 @@
   function toSVG(scene, opt) {
     opt = opt || {};
     const used = new Set();
+    const fx = (q) => (opt.motion && q.fx ? ` data-fx="${q.fx}"` : ""); // HTML 슬라이드의 움직임 표시
     const W = scene.width, H = scene.height;
     const out = [];
     out.push(
@@ -1435,7 +1440,7 @@
     const bgm = backdropMarkup(scene);
     if (bgm) out.push(bgm);
     for (const [g, gname] of GROUPS) {
-      const ps = scene.polys.filter((p) => p.group === g);
+      const ps = scene.polys.filter((p) => (p.layer || p.group) === g);
       const ls = scene.lines.filter((l) => l.group === g);
       if (!ps.length && !ls.length) continue;
       const gf = g === "shadow" ? "liftShadow" : ps.some((p) => p.glow) || ls.some((l) => l.glow) ? "neonGlow" : ps.some((p) => p.soft) ? "softRaise" : null;
@@ -1443,26 +1448,27 @@
       for (const p of ps) {
         const dk = opt.interactive && p.lv ? ` data-k="${p.lv}:${p.id}"` : "";
         if (g === "shadow") { out.push(`<path${dk} d="${polyD(p.rings)}" fill="${p.fill}"${p.fillOpacity != null ? ` fill-opacity="${p.fillOpacity}"` : ""}/>`); continue; }
-        const attrs = opt.interactive && p.lv ? ` data-lv="${p.lv}" data-id="${p.id}"${dk}` : "";
+        const own = p.owner; // 3D 옆면을 눌러도 그 지역이 골라진다
+        const attrs = !opt.interactive ? "" : own ? ` data-lv="${own.lv}" data-id="${own.id}" data-k="${own.lv}:${own.id}"` : p.lv ? ` data-lv="${p.lv}" data-id="${p.id}"${dk}` : "";
         const stroke = p.stroke ? ` stroke="${p.stroke}" stroke-width="${num(p.width)}" stroke-linejoin="round"${p.strokeOpacity != null ? ` stroke-opacity="${p.strokeOpacity}"` : ""}` : "";
-        const id = g === "context" || g === "extrude" ? "" : ` id="${safeId(p.name, used)}"`;
+        const id = own || g === "context" || g === "extrude" ? "" : ` id="${safeId(p.name, used)}"`;
         const op = p.fillOpacity != null ? ` fill-opacity="${p.fillOpacity}"` : "";
-        const title = g === "context" && !opt.interactive ? "" : `<title>${esc(p.name)}</title>`;
-        if (p.circle) out.push(`<circle${id}${attrs} cx="${num(p.circle.cx)}" cy="${num(p.circle.cy)}" r="${num(p.circle.r)}" fill="${p.fill}"${op}${stroke}>${title}</circle>`);
-        else out.push(`<path${id}${attrs} d="${polyD(p.rings)}" fill="${p.fill}" fill-rule="evenodd"${op}${stroke}>${title}</path>`);
+        const title = (own || g === "context") && !opt.interactive ? "" : `<title>${esc(p.name)}</title>`;
+        if (p.circle) out.push(`<circle${id}${attrs}${fx(p)} cx="${num(p.circle.cx)}" cy="${num(p.circle.cy)}" r="${num(p.circle.r)}" fill="${p.fill}"${op}${stroke}>${title}</circle>`);
+        else out.push(`<path${id}${attrs}${fx(p)} d="${polyD(p.rings)}" fill="${p.fill}" fill-rule="evenodd"${op}${stroke}>${title}</path>`);
       }
       for (const l of ls) {
         const d = l.lines.map((r) => ringD(r, false)).join("");
         const dk=opt.interactive&&l.lv?` data-k="${l.lv}:${l.id}"`:"";
-        if (d) out.push(`<path${dk} d="${d}" fill="none" stroke="${l.stroke}" stroke-width="${num(l.width)}"${l.strokeOpacity != null ? ` stroke-opacity="${l.strokeOpacity}"` : ""} stroke-linejoin="round" stroke-linecap="round"/>`);
+        if (d) out.push(`<path${dk}${fx(l)} d="${d}" fill="none" stroke="${l.stroke}" stroke-width="${num(l.width)}"${l.strokeOpacity != null ? ` stroke-opacity="${l.strokeOpacity}"` : ""} stroke-linejoin="round" stroke-linecap="round"/>`);
       }
       out.push(`</g>`);
     }
     const textEl = (t) => {
       const dk = opt.interactive && t.lv ? ` data-k="${t.lv}:${t.id}"` : "";
-      const anchor = t.anchor === "start" || t.anchor === "end" ? ` text-anchor="${t.anchor}"` : "";
+      const anchor = /^(start|middle|end)$/.test(t.anchor || "") ? ` text-anchor="${t.anchor}"` : "";
       const track = t.track ? ` letter-spacing="${num(t.size * t.track)}"` : "";
-      const common = `${dk}${anchor} x="${num(t.x)}" y="${num(t.y + t.size * 0.36)}" font-size="${num(t.size)}" font-weight="${t.weight}"${track}`;
+      const common = `${dk}${fx(t)}${anchor} x="${num(t.x)}" y="${num(t.y + t.size * 0.36)}" font-size="${num(t.size)}" font-weight="${t.weight}"${track}`;
       const halo = t.halo ? `<text ${common} fill="none" stroke="${t.haloColor || "#FFFFFF"}" stroke-width="${num(t.size * 0.22)}" stroke-linejoin="round">${esc(t.text)}</text>` : "";
       return halo + `<text ${common} fill="${t.fill}">${esc(t.text)}</text>`;
     };
@@ -1528,5 +1534,5 @@
     }
     return best;
   }
-  return { snapOffset, INSETS, insetMembers, buildScene, toSVG, backdropSVG, useSido17, tileLayout, tileName, neighborsOf, featuresInside, contains, decode, sidoShort, DEFAULT_COLORS, DISTINCT, LEVEL_NAME, LEVEL_ORDER, FONT };
+  return { mix, clipRing, clipLine: (pts, ...box) => clipOutline(pts, ...box, true), snapOffset, INSETS, insetMembers, buildScene, toSVG, backdropSVG, useSido17, tileLayout, tileName, neighborsOf, featuresInside, contains, decode, sidoShort, DEFAULT_COLORS, DISTINCT, LEVEL_NAME, LEVEL_ORDER, FONT };
 });

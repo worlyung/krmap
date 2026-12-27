@@ -31,7 +31,7 @@
         if(excluded.has(key)||!valid(x)||!valid(y)||x===y||!max)continue;
         // 실제 지도에서는 지역 대표점, 확대 창·타일에서는 가장 큰 면의 중심을 쓴다.
         let center;
-        if(!sc.tiles&&p.group!=='inset'&&sc.projectPoint){const off=sc.regionOffsets[key]||[0,0],lp=D[p.lv][p.id].lp;center=sc.projectPoint([lp[0]+off[0],lp[1]+off[1]]);}
+        if(!sc.tiles&&p.group!=='inset'&&sc.projectPoint){const off=sc.regionOffsets[key]||[0,0],lp=D[p.lv][p.id].lp;center=sc.projectPoint([lp[0]+off[0],lp[1]+off[1]]);if(sc.lift)center[1]-=sc.lift[key]||0;}
         else {const area=r=>Math.abs(r.reduce((s,v,i)=>{const w=r[(i+1)%r.length];return s+v[0]*w[1]-w[0]*v[1];},0));const ring=p.rings.map(r=>r[0]).sort((r,s)=>area(s)-area(r))[0];center=[ring.reduce((s,p)=>s+p[0],0)/ring.length,ring.reduce((s,p)=>s+p[1],0)/ring.length];}
         // 지명과 수치 바로 위의 작은 화살표가 글자에 완전히 가려지지 않도록 옆에 둔다.
         if(S.labelMode!=='none')center[0]+=24*u;

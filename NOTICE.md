@@ -9,6 +9,7 @@
 |---|---|---|---|
 | 행정구역 경계 (시도 · 시군구 · 읍면동, 2026.10.01) | `web/data/base.js`, `web/data/emd.js`, `svg/`, 이 도구로 만든 지도 | 통계청 SGIS 행정구역 경계 — [공공누리 제1유형](https://www.kogl.or.kr/info/licenseType1.do)(출처표시). 가공본 [vuski/admdongkor](https://github.com/vuski/admdongkor) — [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). 이 저장소는 그것을 단순화하고 인접 관계를 계산해 넣었습니다(변경 있음) | "통계청 SGIS 행정구역 경계(2026.10.01), github.com/vuski/admdongkor" |
 | 주민등록 인구통계 (2025.07~2026.07) | `data/mois/*.csv`, `web/data/stats.js` | 행정안전부 [주민등록 인구통계](https://jumin.mois.go.kr/) — 공공누리 제1유형. 원본 CSV 사본은 [SimpleisNice/korea-population-dashboard](https://github.com/SimpleisNice/korea-population-dashboard)(MIT)에서 받았습니다 | "행정안전부 주민등록 인구통계(2026.07)" |
+| 시도 · 시군구 지표 10가지 (2024~2026년) | `web/data/kosis.js` | 국가데이터처 [KOSIS 국가통계포털](https://kosis.kr/) 공유서비스 — [통계정보 활용약관](https://kosis.kr/openapi/introduce/introduce_02List.do)(출처표시). 2026.12.27 받음 | "국가데이터처 KOSIS, 통계표 이름(표 ID, 연도)" |
 | 지점 주소 검색 결과 | 실행할 때만 (저장소에 없음) | © [OpenStreetMap](https://www.openstreetmap.org/copyright) 기여자, ODbL — Nominatim | "© OpenStreetMap 기여자" |
 
 이 도구가 만드는 PNG · PPTX 는 출처를 켜면 위 문구를 그림 아래(PPTX 는 슬라이드 오른쪽 아래)에 자동으로 넣습니다.

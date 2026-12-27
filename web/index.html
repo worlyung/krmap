@@ -212,6 +212,23 @@ details.more[open] summary { margin-bottom: 10px; }
     linear-gradient(var(--tick), var(--tick)) left bottom / 14px 1px no-repeat, linear-gradient(var(--tick), var(--tick)) left bottom / 1px 14px no-repeat,
     linear-gradient(var(--tick), var(--tick)) right bottom / 14px 1px no-repeat, linear-gradient(var(--tick), var(--tick)) right bottom / 1px 14px no-repeat; }
 .sheetcap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; font: 11px/1.4 var(--font-data); color: var(--faint); letter-spacing: 0.02em; padding-inline: 2px; }
+.simbar { position: sticky; bottom: 8px; z-index: 5; display: grid; gap: 8px; margin-top: 12px; padding: 12px 16px; max-height: 45vh; overflow: auto; border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--panel); box-shadow: var(--pop-shadow); }
+.simbar[hidden] { display: none; }
+.simhead { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.simhead h3 { margin: 0; }
+.simhead label { flex: 1 1 200px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; white-space: nowrap; }
+.simhead select { flex: 1; min-width: 0; width: auto; }
+.simhead .seg { width: auto; }
+.simhead .seg button { padding: 5px 12px; }
+#simKnobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr)); gap: 6px 24px; }
+.simknob { display: grid; grid-template: "name name name value" "less range range more" / 34px 1fr auto 34px; gap: 2px 8px; align-items: center; font-size: 13px; }
+.simknob > span { grid-area: 1 / 1 / 2 / 3; }
+.simknob > output { grid-area: 1 / 3 / 2 / 5; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.simknob > input { grid-area: range; width: 100%; min-width: 0; }
+.simknob > .btn { padding-inline: 0; }
+.simknob > .btn:nth-of-type(1) { grid-area: less; }
+.simknob > .btn:nth-of-type(2) { grid-area: more; }
+.simresult { margin: 0; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #map { width: 100%; display: flex; justify-content: center; }
 #map { cursor:grab; }
 #map.panning, #map.panning svg [data-id] { cursor:grabbing; }
@@ -481,7 +498,7 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
       <section class="card">
         <h2>데이터로 색칠</h2>
         <div class="seg" id="dataSrc" aria-label="칠할 데이터">
-          <button data-v="">끄기</button><button data-v="stats">기본 통계</button><button data-v="table">내 표 · 파일</button><button data-v="pins">지점 수</button>
+          <button data-v="">끄기</button><button data-v="stats">기본 통계</button><button data-v="table">KOSIS · 내 표</button><button data-v="pins">지점 수</button>
         </div>
 
         <div class="datasrc" id="srcStats" hidden>
@@ -490,6 +507,8 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
         </div>
 
         <div class="datasrc" id="srcTable" hidden>
+          <span class="lbl">KOSIS 지역 통계 <span class="note">(누르면 아래 칸에 표가 들어갑니다)</span></span>
+          <div class="chips" id="kosisList"></div>
           <textarea class="field" id="dataText" rows="6" spellcheck="false" placeholder="지역	인구	청년	노인&#10;대전 유성구	360000	98000	36000&#10;공주시	100000	15000	29000&#10;&#10;첫 줄에 열 이름을 넣으면 열마다 골라 칠할 수 있습니다." aria-label="지역별 데이터"></textarea>
           <div class="row">
             <button class="btn sm primary" id="dataApply">색칠하기</button>
@@ -675,6 +694,16 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
           </div>
         </div>
         <div class="slide" id="slide"><div id="map"><span class="loading">경계 데이터를 불러오는 중입니다…</span></div></div>
+        <section class="simbar" id="simBar" aria-label="시뮬레이션" hidden>
+          <div class="simhead">
+            <h3>시뮬레이션</h3>
+            <label>바꿀 곳 <select class="field" id="simAt"></select></label>
+            <div class="seg" id="simOn" aria-label="보이는 값"><button data-v="off">원래 값</button><button data-v="on">조정한 값</button></div>
+            <button class="btn sm" id="simReset">모두 원래대로</button>
+          </div>
+          <div id="simKnobs"></div>
+          <p class="simresult" id="simResult" role="status"></p>
+        </section>
         <div class="sheetcap" aria-hidden="true"><span>UTM-K · EPSG:5179</span><span>경계 통계청 SGIS · 2026.10.01</span></div>
       </div>
       <div class="info">
@@ -722,8 +751,9 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
 </script>
 <script src="data/base.js"></script>
 <script src="data/stats.js"></script>
+<script src="data/kosis.js"></script>
 <script src="render.js?v=20261227"></script>
-<script src="datafill.js"></script>
+<script src="datafill.js?v=20261228"></script>
 <script src="pins.js"></script>
 <script src="colors.js"></script>
 <script src="infographic.js?v=20261227"></script>
@@ -733,9 +763,9 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
 <script src="tables.js?v=20261227"></script>
 <script src="relief.js?v=20261227"></script>
 <script src="advanced.js?v=20261227"></script>
-<script src="state.js?v=20261227"></script>
+<script src="state.js?v=20261228"></script>
 <script src="pptx.js?v=20261227"></script>
-<script src="advanced-ui.js"></script>
+<script src="advanced-ui.js?v=20261228"></script>
 <script src="viewport.js?v=20261023b"></script>
 <dialog id="dokdoDialog" aria-labelledby="dokdoTitle">
   <form method="dialog"><button class="btn sm" style="float:right" aria-label="독도 확대 상자 닫기">닫기 ×</button></form>
@@ -746,6 +776,6 @@ textarea.field { font-family: var(--font-data); font-size: 12px; line-height: 1.
   <p class="note">울릉군 경계 데이터의 독도 도형을 확대했습니다. 이 상자는 화면에서만 표시됩니다.</p>
 </dialog>
 <script src="dokdo.js"></script>
-<script src="app.js?v=20261227"></script>
+<script src="app.js?v=20261228"></script>
 </body>
 </html>

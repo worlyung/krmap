@@ -40,7 +40,7 @@
       explodeAmt: 0.25,
       tileGap: 0.1,
       heading: { title: "", subtitle: "", note: false, noteText: "" },
-      data: { source: "", text: "", file: "", palette: "blue", steps: 5, method: "quantile", showValues: true, by: null, labels: null, symbol: "fill", bubbleScale: 1, yaw: -20, tilt: 45, heightScale: 1, heightStyle: "block", cuts:[], statuses:false },
+      data: { source: "", origin: "", text: "", file: "", palette: "blue", steps: 5, method: "quantile", showValues: true, by: null, labels: null, symbol: "fill", bubbleScale: 1, yaw: -20, tilt: 45, heightScale: 1, heightStyle: "block", cuts:[], statuses:false },
       pins: { text: "", items: [], shape: "pin", color: "#E5484D", size: 1, labels: true, byCat: true, online: true },
       groups: [], // [{id, name, color}] — 지역의 styles[key].group 으로 연결
       activeGroup: null,
@@ -67,6 +67,7 @@
       annotations: [],
       compare: {enabled:false,before:"",after:"",difference:true},
       timeline: {enabled:false,columns:[],index:0},
+      sim: { on: true, of: "", at: "*", edits: {} }, // 값 조정해 보기: edits = {"*"|"lv:id": {열 id: 조정값}}, of = 어느 표에 쓴 조정인지
       report: {enabled:false,title:"주요 수치",summary:""},
       graphs: { on: [], hi: "", cols: {} }, // 지도 옆 분석 그래프 (charts.js)
       infographic: {arrows:{enabled:false,first:"",second:"",scale:1,unit:"",firstColor:"#168CCD",secondColor:"#DB424D"},bars:{enabled:false,columns:[],colors:[],sort:"region",title:"지역별 비교",unit:""}},
@@ -163,13 +164,19 @@
     if (S.data.palette === "themeDiverge") return { stops: Cl.divergingStops(S.colors.target, { dark }), diverge: true };
     return S.data.palette;
   }
+  /** 지금 표에 쓸 조정값. 다른 표로 바뀌었거나 껐으면 null */
+  const simOf = (ds) => ds.columns.map((c) => c.id + c.name).join("|");
+  function simEdits(S, ds) {
+    const m = S.sim;
+    return m && m.on && m.of === simOf(ds) && Object.values(m.edits).some((e) => Object.values(e).some(Boolean)) ? m.edits : null;
+  }
   function dataResult(D, S, ctx) {
     const ds = dataset(D, S, ctx);
     if (!ds) return null;
     const lv = drawnLevels(D, S);
     if (lv.includes("emd") && !ctx.emdReady) return null;
     const only = visibleKeys(D, S);
-    const opt = { by: S.data.by, labels: S.data.labels, palette: paletteOf(S), steps: S.data.steps, method: S.data.method, only, cuts:S.data.cuts, mappings:S.mappings, excluded:S.excluded };
+    const opt = { by: S.data.by, labels: S.data.labels, palette: paletteOf(S), steps: S.data.steps, method: S.data.method, only, cuts:S.data.cuts, mappings:S.mappings, excluded:S.excluded, sim:simEdits(S, ds) };
     const sig = JSON.stringify([Object.assign({}, opt, { only: [...only].sort() }), lv, S.sido17, S.data.statuses, ctx.dsCache.ver, ctx.emdReady]);
     if (ctx.dataCache.sig !== sig) {
       const res=X.build(D, lv, null, opt, R.sidoShort, ds);
@@ -196,6 +203,7 @@
   function sourceNote(D, S, ctx) {
     const parts = [];
     if (S.heading.noteText) parts.push(S.heading.noteText.replace(/^출처\s*[:：]\s*/, ""));
+    if (S.data.source === "table" && S.data.origin) parts.push(S.data.origin);
     parts.push(`경계: 통계청 SGIS(${version(D)})`);
     if (S.data.source === "stats" && ctx.stats) parts.push(`인구: 행정안전부 주민등록 인구통계(${ctx.stats.meta.month})`);
     if (S.pins.items.some((it) => it.q === "인터넷 검색")) parts.push("지점 위치: © OpenStreetMap");
@@ -234,7 +242,7 @@
         // 원 넓이가 값에 비례한다. 음수·0 은 원을 그리지 않는다
         const pos = {};
         for (const k in dr.nums) if (dr.nums[k] > 0) pos[k] = dr.nums[k];
-        const max = Math.max(0, ...Object.values(pos));
+        const max = Math.max(0, ...Object.values(pos), ...(dr.before && dr.before.nums ? Object.values(dr.before.nums) : []));
         if (max > 0) {
           bubbles = { values: pos, max, color: S.colors.target, scale: S.data.bubbleScale || 1 };
           const top = niceDown(max);
@@ -243,7 +251,7 @@
       } else {
         Object.assign(fills, dr.fills);
         items = dr.legend.items.slice();
-        if (heightOn(S, dr)) relief = { heights: dr.nums, max: S.data.heightMax, yaw: S.data.yaw, tilt: S.data.tilt, scale: S.data.heightScale, style: S.data.heightStyle, ink: S.colors.text };
+        if (heightOn(S, dr)) relief = { heights: dr.nums, max: S.data.heightMax || (dr.before && dr.before.nums ? Math.max(...Object.values(dr.nums), ...Object.values(dr.before.nums)) : 0), yaw: S.data.yaw, tilt: S.data.tilt, scale: S.data.heightScale, style: S.data.heightStyle, ink: S.colors.text };
       }
       const statusColors={missing:"#E8ECF0",zero:"#FFFFFF",excluded:"#697586"};
       const statusNames={missing:relief?"자료 없음":"자료 없음 (빗금)",zero:"0",excluded:"분석 제외"};
@@ -266,7 +274,7 @@
       bubbles,
       relief,
       legend: items.length || sizes ? { title: S.legend.title || (dr && dr.legend.title) || "", items, sizes, pos: S.legend.pos } : null,
-      heading: { title: regionTitle(D, S, S.heading.title), subtitle: S.heading.subtitle, note: S.heading.note ? sourceNote(D, S, ctx) : "" },
+      heading: { title: regionTitle(D, S, S.heading.title), subtitle: S.heading.subtitle, note: [dr && dr.before ? "시뮬레이션(가정한 값, 실제 통계 아님)" : "", S.heading.note ? sourceNote(D, S, ctx) : ""].filter(Boolean).join(" · ") },
       pins: S.pins.items.filter((it) => it.x != null).map((it) => ({
         x: it.x, y: it.y, keys: it.keys, label: it.name,
         color: S.pins.byCat && it.cat ? (cats.find((c) => c.name === it.cat) || {}).color : S.pins.color,
@@ -391,7 +399,7 @@
   const api = {
     buildScene, htmlFrames,
     PRESETS, PIN_COLORS, LOOKS, lookId, lookStyle, paletteOf, defaultState, mergeState, serialize, createContext,
-    eff, innerFor, needsEmd, drawnLevels, visibleKeys, dataText, dataset, dataResult, bubbleOn, heightOn, regionTitle, pinCats, sourceNote, extras, sceneOptions, version,
+    eff, innerFor, needsEmd, drawnLevels, visibleKeys, dataText, dataset, dataResult, simOf, simEdits, bubbleOn, heightOn, regionTitle, pinCats, sourceNote, extras, sceneOptions, version,
   };
   return api;
 });

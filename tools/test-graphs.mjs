@@ -101,7 +101,6 @@ await test("HTML 슬라이드: 표지 + 그래프마다 한 장, 빈 자료는 �
   assert.equal((await make({ ...cn, graphs: ["구성", "쏠림"] })).split("<section").length - 1, 3);
   assert.ok(plain(await make(cn)).includes("<h1>충청남도</h1>"));
   await assert.rejects(() => make({ regions: ["충청남도"], unit: "시군구" }), /그래프가 없습니다/);
-  fs.writeFileSync("out/graphs-test/slides.html", all);
 });
 await test("SVG·PNG·PPTX 저장", async () => {
   const r = await K.renderSpec({ ...cn, graphs: true }, { out: "out/graphs-test", formats: ["svg", "png", "pptx"], name: "graphs" });

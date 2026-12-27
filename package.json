@@ -24,7 +24,7 @@
   "scripts": {
     "krmap": "node tools/krmap.mjs",
     "mcp": "node tools/mcp-server.mjs",
-    "test": "node tools/test.mjs && node tools/test-advanced.mjs && node tools/test-snap.mjs && node tools/test-context.mjs && node tools/test-viewport.mjs && node tools/test-infographic.mjs && node tools/test-charts.mjs && node tools/test-relief.mjs && node tools/test-graphs.mjs && node tools/test-deck.mjs"
+    "test": "node tools/test.mjs && node tools/test-advanced.mjs && node tools/test-snap.mjs && node tools/test-context.mjs && node tools/test-viewport.mjs && node tools/test-infographic.mjs && node tools/test-charts.mjs && node tools/test-relief.mjs && node tools/test-graphs.mjs && node tools/test-deck.mjs && node tools/test-kosis.mjs"
   },
   "engines": {
     "node": ">=20"

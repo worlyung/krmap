@@ -105,7 +105,17 @@
    * 반환 ds = {rows:[{name, code, base:{}, ages:[]|null, text:{}}], columns:[{id, name, kind, get(rec)}], pop, note}
    */
   function analyze(tbl) {
-    const { head, rows } = tbl;
+    const { rows } = tbl, head = tbl.head && tbl.head.slice(), calc = {};
+    // 머리글에 식을 적은 열: "비율(%) = 1인가구 ÷ 일반가구 × 100". 두 열이 바뀌거나 위 단위로 더해지면 다시 계산한다
+    if (head) {
+      const bare = (t) => t.replace(/\([^()]*\)$/, "").replace(/\s+/g, "");
+      head.forEach((h, c) => {
+        const m = h.match(/^(.+?)\s*=\s*(.+?)\s*÷\s*(.+?)(?:\s*×\s*([\d,]+))?$/);
+        if (!m) return;
+        const at = (t) => tbl.head.findIndex((x, i) => i !== c && (x.trim() === t || bare(x) === bare(t))), a = at(m[2]), b = at(m[3]);
+        if (a >= 0 && b >= 0) { head[c] = m[1]; calc[c] = { a, b, k: +(m[4] || "1").replace(/,/g, ""), digits: Math.min(6, Math.max(2 * !rows.some((r) => num(r[c]) != null), ...rows.map((r) => (String(r[c]).split(".")[1] || "").length))) }; }
+      });
+    }
     const width = rows.length ? rows[0].length : 0;
     const H = (c) => (head ? head[c] : "");
     const share = (c, test) => rows.filter((r) => test(r[c])).length / Math.max(rows.length, 1);
@@ -123,7 +133,7 @@
     const pop = ageCols.length >= 20;
     // 남·여·계가 다 있으면 계만 쓴다
     const useAges = pop && ageCols.some((a) => a.total) ? ageCols.filter((a) => a.total) : ageCols;
-    const ageSet = new Set(ageCols.map((a) => a.c));
+    const ageSet = new Set(pop ? ageCols.map((a) => a.c) : []); // "65세이상인구" 한 열만 있는 표는 그냥 값이다
     // 지역 이름 열: 앞쪽 글자 열 중 머리글이 지역처럼 보이거나 첫 열
     const nameCols = [];
     for (let c = 0; c < width; c++) {
@@ -138,6 +148,9 @@
     for (let c = 0; c < width; c++) if (isNum[c] && !isCode[c] && !ageSet.has(c) && !nameCols.includes(c)) valCols.push(c);
 
     const isPct = (c) => /%|율|비율|비중|지지|득표|점유|평균|지수|률/.test(H(c)) || share(c, (v) => /%/.test(v)) > 0.5;
+    // "합계출산율(명)" 처럼 % 가 아닌 단위가 적힌 비율은 % 를 붙이지 않는다
+    const kindOf = (c) => (!isPct(c) && !calc[c] ? "count" : !isPct(c) || /\((명|개|건|대|가구|곳|회|원)\)$/.test(H(c)) ? "index" : "pct");
+    const getter = (c) => (calc[c] ? (r) => { const v = r.base[c], { a, b, k, digits } = calc[c]; return v != null && isFinite(v) ? v : r.base[a] != null && r.base[b] ? +((k * r.base[a]) / r.base[b]).toFixed(digits) : null; } : (r) => r.base[c]);
     const out = { rows: [], columns: [], pop, note: "" };
     for (const r of rows) {
       let name = nameCols.map((c) => r[c]).filter(Boolean).join(" ");
@@ -171,12 +184,12 @@
       add("kidR", "유소년 비율", "pct", (r) => (100 * sumAges(r, 0, 14)) / total(r));
       add("agingI", "노령화지수", "index", (r) => (100 * sumAges(r, 65, 100)) / sumAges(r, 0, 14));
       out.note = "연령별 인구 표로 알아보고 총인구·청년·노인·비율을 계산했습니다.";
-      for (const c of valCols) if (c !== totalCol && !/구간/.test(H(c))) out.columns.push({ id: "c" + c, name: H(c) || `값 ${c}`, kind: isPct(c) ? "pct" : "count", get: (r) => r.base[c] });
+      for (const c of valCols) if (c !== totalCol && !/구간/.test(H(c))) out.columns.push({ id: "c" + c, name: H(c) || `값 ${c}`, kind: kindOf(c), get: getter(c), base: c });
     } else {
-      valCols.forEach((c, i) => out.columns.push({ id: "c" + c, name: H(c) || (valCols.length > 1 ? `값 ${i + 1}` : "값"), kind: isPct(c) ? "pct" : "count", get: (r) => r.base[c] }));
+      valCols.forEach((c, i) => out.columns.push({ id: "c" + c, name: H(c) || (valCols.length > 1 ? `값 ${i + 1}` : "값"), kind: kindOf(c), get: getter(c), base: c, from: calc[c] && ["c" + calc[c].a, "c" + calc[c].b] }));
     }
     textCols.forEach((c, i) => out.columns.push({ id: "t" + c, name: H(c) || (textCols.length > 1 ? `분류 ${i + 1}` : "분류"), kind: "text", get: (r) => r.text[c] }));
-    out.additive = (c) => !isPct(+c);
+    out.additive = (c) => !isPct(+c) && !calc[c];
     out.valCols = valCols;
     return out;
   }
@@ -319,7 +332,7 @@
       sexR: ratio("male", "female"), hhsize: ratio("pop", "hh", 1), agingI: ratio("old60", "kid"),
       yoyR: (r) => (r.base.yoy != null && r.base.pop ? (100 * r.base.yoy) / (r.base.pop - r.base.yoy) : null),
     };
-    const columns = st.cols.map((c) => ({ id: c.id, name: c.name, kind: c.kind, get: derived[c.id] || ((r) => r.base[c.id]) }));
+    const columns = st.cols.map((c) => ({ id: c.id, name: c.name, kind: c.kind, get: derived[c.id] || ((r) => r.base[c.id]), base: derived[c.id] ? null : c.id }));
     return { rows, columns, pop: false, builtin: true, note: `행정안전부 주민등록 인구통계 ${st.meta.month}월말 기준 (시도·시군구)`, additive: (c) => !derived[c] && st.cols.some((x) => x.id === c && x.kind === "count") };
   }
   /** 지점 핀 → 지역마다 핀 수 (가장 잘게 찾은 지역 기준, 위 단위로는 더한다) */
@@ -331,7 +344,56 @@
       if (k) count.set(k, (count.get(k) || 0) + 1);
     }
     const rows = [...count].map(([k, n]) => ({ name: k, code: k.split(":")[1], base: { n }, ages: null, text: {} }));
-    return { rows, columns: [{ id: "n", name: "지점 수", kind: "count", get: (r) => r.base.n }], pop: false, note: "", additive: () => true };
+    return { rows, columns: [{ id: "n", name: "지점 수", kind: "count", get: (r) => r.base.n, base: "n" }], pop: false, note: "", additive: () => true };
+  }
+
+  // ---------- 시뮬레이션: 고른 열의 값을 늘리고 줄여 본다 ----------
+  // 내장 인구 통계의 나이대와 그 안의 10세 구간. 나이대를 움직이면 총인구도 같이 움직인다
+  const AGES = { kid: ["a0", "a1"], young: ["a2", "a3"], mid: ["a4", "a5"], old60: ["a6", "old70", "a7", "a8", "a9", "a10"] };
+  /** 지금 색칠 기준에 영향을 주는, 움직일 수 있는 열 */
+  function knobs(ds, by) {
+    const col = (id) => ds.columns.find((c) => c.id === id);
+    let ids = [];
+    if (!by) return [];
+    if (ds.builtin) ids = ["pop", ...Object.keys(AGES), "hh"];
+    else if (by.t === "win") ids = by.cols;
+    else if (by.t === "ratio" || by.t === "diff") ids = [by.a, by.b];
+    else { const c = col(by.c); ids = c ? c.from || [c.id] : []; }
+    return [...new Set(ids)].map(col).filter((c) => c && c.kind !== "text" && c.base != null);
+  }
+  /** 조정값 v 를 적용한다. 개수는 v% 만큼, 비율(%)은 v%p 만큼 */
+  function nudge(col, x, v) {
+    if (x == null || !isFinite(x) || !v) return x;
+    if (col.kind === "pct") return x >= 0 && x <= 100 ? Math.max(0, Math.min(100, x + v)) : x + v;
+    const y = x * (1 + v / 100);
+    return Number.isInteger(x) ? Math.round(y) : y;
+  }
+  /** edits: {"*": {열 id: v}, "si:44150": {열 id: v}}. 지역에 따로 정한 값이 전체 값보다 앞선다 */
+  function simulate(ds, recs, edits) {
+    const out = {};
+    for (const key in recs) {
+      const e = Object.assign({}, edits["*"], edits[key]), ids = Object.keys(e).filter((id) => e[id]);
+      if (!ids.length) { out[key] = recs[key]; continue; }
+      const rec = recs[key], b = Object.assign({}, rec.base), col = (id) => ds.columns.find((c) => c.id === id);
+      if (ds.builtin) {
+        const old = b.pop, all = 1 + (e.pop || 0) / 100;
+        b.pop = 0;
+        for (const g in AGES) {
+          const f = all * (1 + (e[g] || 0) / 100);
+          for (const id of [g, ...AGES[g]]) if (b[id] != null) b[id] = Math.round(b[id] * f);
+          b.pop += b[g] || 0;
+        }
+        for (const id of ["male", "female"]) if (b[id] != null && old) b[id] = Math.round((b[id] * b.pop) / old);
+        if (b.yoy != null) b.yoy += b.pop - old;
+        if (e.hh) b.hh = nudge(col("hh"), b.hh, e.hh);
+      } else {
+        const moved = ids.map(col).filter((c) => c && c.base != null);
+        for (const c of moved) b[c.base] = nudge(c, c.get(rec), e[c.id]);
+        for (const c of ds.columns) if (c.from && moved.some((m) => c.from.includes(m.id))) b[c.base] = null; // 식으로 다시 계산
+      }
+      out[key] = Object.assign({}, rec, { base: b });
+    }
+    return out;
   }
 
   /** 기록 → 숫자/글자 값 */
@@ -434,15 +496,17 @@
     const f = (x) => (isP ? pct(x) : col && col.kind === "index" ? fmt(x) : compact(x));
     const bare = (x) => String(f(x)).replace(/%$/, ""); // "18.1 ~ 24.0%" 처럼 단위는 뒤에 한 번만
     const range = (a, b) => `${bare(a)} ~ ${f(b)}`;
-    const lo0 = Math.min(...nums), hi0 = Math.max(...nums);
+    // 시뮬레이션에서는 원래 값으로 정한 색 경계를 그대로 쓴다 (경계까지 움직이면 무엇이 바뀌었는지 안 보인다)
+    const basis = opt.basis && new Set(opt.basis).size > 1 ? opt.basis : nums;
+    const lo0 = Math.min(...basis), hi0 = Math.max(...basis);
     // 원 크기(버블) 지도에 쓸 값 그대로와 표기법
     out.nums = {};
     for (const [k, v] of vals) if (isFinite(+v)) out.nums[k] = +v;
     out.fmt = f;
     if (by.t === "diff") {
-      const max=Math.max(...nums.map(Math.abs),0), neutral="#EEEDEA";
+      const max=Math.max(...basis.map(Math.abs),0), neutral="#EEEDEA";
       for(const [k,v] of vals) {
-        out.fills[k]=v===0?neutral:lerp(neutral,v<0?"#1F56B3":"#C23A2E",Math.abs(v)/(max||1));
+        out.fills[k]=v===0?neutral:lerp(neutral,v<0?"#1F56B3":"#C23A2E",Math.min(1,Math.abs(v)/(max||1)));
         out.values[k]=[(v>0?"+":"")+fmt(v)];
       }
       out.legend.items=max?[{color:"#1F56B3",label:"감소 (−"+fmt(max)+")"},{color:neutral,label:"0 (변화 없음)"},{color:"#C23A2E",label:"증가 (+"+fmt(max)+")"}]:[{color:neutral,label:"0 (변화 없음)"}];
@@ -455,7 +519,7 @@
     } else if ((opt.palette === "diverge" || (opt.palette && opt.palette.diverge)) && lo0 < 0 && hi0 > 0) {
       // 증감처럼 부호가 갈리는 값: 0 을 가운데(회색)로 두고 음수는 파랑, 양수는 빨강 쪽 단계로 따로 나눈다
       const k = Math.max(1, Math.floor(steps / 2));
-      const neg = breaks(nums.filter((v) => v < 0), k, opt.method), pos = breaks(nums.filter((v) => v > 0), k, opt.method);
+      const neg = breaks(basis.filter((v) => v < 0), k, opt.method), pos = breaks(basis.filter((v) => v > 0), k, opt.method);
       const colors = ramp(opt.palette, 2 * k + 1);
       const nc = neg.cuts.length + 1, pc = pos.cuts.length + 1;
       const negColor = (i) => colors[k - nc + i], posColor = (i) => colors[k + 1 + i];
@@ -469,7 +533,7 @@
       if (nums.includes(0)) out.legend.items.push({ color: colors[k], label: "0 (변화 없음)" });
       for (let i = 0; i < pc; i++) out.legend.items.push({ color: posColor(i), label: i === pc - 1 && pc > 1 ? `${f(pe[i])} 이상` : range(pe[i], pe[i + 1]) });
     } else {
-      const { lo, hi, cuts } = breaks(nums, steps, opt.method);
+      const { lo, hi, cuts } = breaks(basis, steps, opt.method);
       const colors = ramp(opt.palette, cuts.length + 1);
       for (const [k, v] of vals) if (isFinite(+v)) out.fills[k] = colors[classOf(+v, cuts)];
       const edges = [lo, ...cuts, hi];
@@ -504,9 +568,14 @@
   function build(D, levels, text, opt, sidoShort, ds) {
     ds = ds || analyze(readTable(text));
     const res = resolve(D, ds, levels, sidoShort, opt.mappings);
-    const col = colorize(ds, res, opt);
-    return Object.assign(col, { ds, matched: res.matched, unmatched: res.unmatched, ambiguous: res.ambiguous, recs: res.recs });
+    let col = colorize(ds, res, opt), before = null;
+    if (opt.sim) {
+      before = Object.assign(col, { recs: res.recs });
+      res.recs = simulate(ds, res.recs, opt.sim);
+      col = colorize(ds, res, Object.assign({}, opt, { by: before.by, basis: before.nums && Object.values(before.nums) }));
+    }
+    return Object.assign(col, { ds, before, matched: res.matched, unmatched: res.unmatched, ambiguous: res.ambiguous, recs: res.recs });
   }
 
-  return { PALETTES, CATEGORY, ramp, readTable, analyze, matcher, resolve, colorize, build, breaks, fmt, compact, defaultBy, fromStats, fromPins, valueOf, LEVEL_ORDER };
+  return { PALETTES, CATEGORY, ramp, readTable, analyze, matcher, resolve, colorize, build, breaks, fmt, compact, defaultBy, fromStats, fromPins, valueOf, knobs, nudge, LEVEL_ORDER };
 });

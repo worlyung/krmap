@@ -233,6 +233,7 @@
     if (scene.hiddenLabels) $("meta").textContent += ` · 가려진 이름 ${scene.hiddenLabels}곳`;
     if (scene.warning) $("meta").innerHTML += ` · <span class="warn">${scene.warning}</span>`;
     renderDataReport();
+    renderSim();
     renderGraphs();
     if (advancedUI) advancedUI.refresh();
     recordHistory();
@@ -259,6 +260,99 @@
     b.title = f.full;
     b.onclick = onclick;
     return b;
+  }
+
+  // ---------- 시뮬레이션 바: 값을 움직이면 지도 · 그래프 · 순위가 바로 바뀐다 ----------
+  let simSig = "", simFrame = 0;
+  const signed = (v) => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v);
+  const plainName = (c) => c.name.replace(/\(([^()]*)\)$/, "");
+  const unitOf = (c) => (c.name.match(/\((명|개|건|대|가구|곳|회|원)\)$/) || [])[1] || (c.kind === "pct" ? "%" : "");
+  function setSim(ds, at, id, v) {
+    const of = St.simOf(ds), edits = S.sim.of === of ? Object.assign({}, S.sim.edits) : {};
+    edits[at] = Object.assign({}, edits[at], { [id]: v });
+    // 전체와 같은 값이면 지역에 따로 적지 않는다
+    if (at !== "*" && v === ((edits["*"] || {})[id] || 0)) delete edits[at][id];
+    S.sim = { on: true, of, at, edits };
+    if (!simFrame) simFrame = requestAnimationFrame(() => { simFrame = 0; render(); });
+  }
+  function renderSim() {
+    const dr = dataResult(), ds = dr && dr.ds, cols = dr ? X.knobs(ds, dr.by) : [];
+    $("simBar").hidden = !cols.length;
+    if (!cols.length) { simSig = ""; return; }
+    const own = S.sim.of === St.simOf(ds) ? S.sim.edits : {}, base = dr.before || dr;
+    const keys = [...visibleKeys()].filter((k) => base.recs[k] && Object.prototype.hasOwnProperty.call(base.fills, k));
+    const at = keys.includes(S.sim.at) ? S.sim.at : "*";
+    const nameOf = (k) => { const [lv, id] = k.split(":"); return D[lv][id].full; };
+    const sig = JSON.stringify([ctx.dsCache.ver, cols.map((c) => c.id), keys, at]);
+    if (sig !== simSig) {
+      simSig = sig;
+      $("simAt").replaceChildren(new Option("지도에 보이는 모든 지역", "*"), ...keys.map((k) => new Option(nameOf(k), k)));
+      $("simAt").value = at;
+      $("simKnobs").replaceChildren(...cols.map((c) => {
+        const row = document.createElement("div"), name = document.createElement("span"), range = document.createElement("input"), out = document.createElement("output");
+        const [lo, hi] = c.kind === "pct" ? [-30, 30] : [-50, 100];
+        const step = (d, label) => {
+          const b = document.createElement("button");
+          b.className = "btn sm";
+          b.textContent = d < 0 ? "−" : "+";
+          b.setAttribute("aria-label", `${plainName(c)} ${label}`);
+          b.onclick = () => setSim(ds, at, c.id, Math.max(lo, Math.min(hi, +range.value + d)));
+          return b;
+        };
+        row.className = "simknob";
+        name.textContent = plainName(c);
+        Object.assign(range, { type: "range", min: lo, max: hi, step: 1 });
+        range.dataset.id = out.dataset.id = c.id;
+        range.setAttribute("aria-label", plainName(c));
+        range.oninput = () => setSim(ds, at, c.id, +range.value);
+        row.append(name, step(c.kind === "pct" ? -1 : -5, "줄이기"), range, step(c.kind === "pct" ? 1 : 5, "늘리기"), out);
+        return row;
+      }));
+    }
+    for (const c of cols) {
+      const v = (own[at] || {})[c.id] ?? ((own["*"] || {})[c.id] || 0), range = $("simKnobs").querySelector(`input[data-id="${c.id}"]`), out = $("simKnobs").querySelector(`output[data-id="${c.id}"]`);
+      if (+range.value !== v) range.value = v;
+      const now = at === "*" ? null : dr.recs[at] && c.get(dr.recs[at]), was = at === "*" ? null : c.get(base.recs[at]), u = unitOf(c);
+      const move = signed(v) + (c.kind === "pct" ? "%p" : "%");
+      out.textContent = was == null ? move : v || now !== was ? `${X.fmt(was)} → ${X.fmt(now)}${u}` : X.fmt(was) + u;
+      range.setAttribute("aria-valuetext", out.textContent);
+    }
+    const changed = Object.values(own).some((e) => Object.values(e).some(Boolean));
+    document.querySelectorAll("#simOn button").forEach((b) => { const on = (b.dataset.v === "on") === !!dr.before; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); b.disabled = !changed; });
+    $("simReset").disabled = !changed;
+    const say = [], a = base.nums, b = dr.nums;
+    if (!changed) say.push(at === "*" ? "슬라이더를 움직이거나 −, + 버튼을 눌러 보세요." : `${nameOf(at)}의 값만 바꿉니다.`);
+    else if (!dr.before) say.push("원래 값을 보고 있습니다. 조정한 값은 그대로 남아 있습니다.");
+    else {
+      if (at !== "*" && a && b && a[at] != null && b[at] != null) {
+        const rank = (n) => 1 + keys.filter((k) => n[k] > n[at]).length;
+        say.push(`${nameOf(at)}: ${dr.fmt(a[at])} → ${dr.fmt(b[at])}, 높은 순 ${rank(a)}위 → ${rank(b)}위 (${keys.length}곳 중)`);
+      }
+      say.push(`색이 바뀐 지역 ${keys.filter((k) => base.fills[k] !== dr.fills[k]).length}곳`);
+    }
+    $("simResult").textContent = say.join(" · ");
+  }
+  function bindSim() {
+    $("simAt").onchange = (e) => { S.sim = Object.assign({}, S.sim, { at: e.target.value }); render(); };
+    $("simReset").onclick = () => { S.sim = Object.assign({}, S.sim, { on: true, edits: {} }); render(); };
+    document.querySelectorAll("#simOn button").forEach((b) => (b.onclick = () => { S.sim = Object.assign({}, S.sim, { on: b.dataset.v === "on" }); render(); }));
+    for (const t of window.KRMAP.kosis || []) {
+      const b = document.createElement("button");
+      b.className = "chip sm";
+      b.textContent = t.name;
+      b.dataset.src = t.source;
+      b.title = t.source;
+      b.onclick = () => {
+        Object.assign(S.data, { source: "table", origin: t.source, text: t.text, file: "", by: { t: "col", c: "c2" }, labels: null, cuts: [] });
+        ctx.bigText = "";
+        $("dataText").value = t.text;
+        S.compare.enabled = S.timeline.enabled = false;
+        S.heading.note = true;
+        if (S.legend.pos === "none") S.legend.pos = "br";
+        render();
+      };
+      $("kosisList").appendChild(b);
+    }
   }
 
   /** 분석 그래프 고르기: 종류 칩과, 켠 그래프가 쓸 열 · 지역 */
@@ -499,6 +593,7 @@
     renderGroups();
     $("dataSrc")._sync();
     $("srcStats").hidden = S.data.source !== "stats";
+    document.querySelectorAll("#kosisList .chip").forEach((b) => b.setAttribute("aria-pressed", String(S.data.source === "table" && S.data.origin === b.dataset.src)));
     document.querySelectorAll("#statQuick .chip").forEach((b) => b.setAttribute("aria-pressed", S.data.source === "stats" && S.data.by && S.data.by.c === b.dataset.id ? "true" : "false"));
     $("srcTable").hidden = S.data.source !== "table";
     $("srcPins").hidden = S.data.source !== "pins";
@@ -785,6 +880,7 @@
     $("dlPptx").onclick = exportPPTX;
     $("copyList").onclick = copyList;
     bindSearch();
+    bindSim();
   }
 
   // ---------- 데이터 · 그룹 · 범례 · 제목 조작 ----------
@@ -823,6 +919,8 @@
     const shown = Object.keys(dr.fills).length;
     const parts = [(S.data.file ? `${S.data.file}: ` : "") + `지도에서 ${shown}곳을 칠했습니다` + (what ? ` (${what})` : "") + (dr.matched > shown ? ` · 표에서 찾은 지역 ${dr.matched}곳` : "")];
     if (dr.ds.note) parts.push(dr.ds.note);
+    const kosis = S.data.origin && (window.KRMAP.kosis || []).find((t) => t.source === S.data.origin);
+    if (kosis) parts.push(kosis.source + (kosis.lost.length ? `. 구역이 바뀌어 자료가 없는 옛 지역: ${kosis.lost.join(", ")}` : ""));
     if (/\(예시\)/.test(dataSource())) parts.push("예시 숫자는 무작위입니다. 실제 통계가 아닙니다");
     if (dr.ds.builtin) { el.textContent = parts.join(" · "); el.className = "note"; return; }
     if (dr.ambiguous.length) parts.push(`같은 이름이 여러 곳: ${dr.ambiguous.slice(0, 6).join(", ")} — "대전 중구"처럼 시도를 붙여 주세요`);
@@ -1028,7 +1126,7 @@
     $("hNote").addEventListener("change", (e) => { S.heading.note = e.target.checked; render(); });
     $("hNoteText").addEventListener("input", (e) => { S.heading.noteText = e.target.value; if (e.target.value) S.heading.note = true; clearTimeout(bindControls._n); bindControls._n = setTimeout(render, 200); });
     $("legTitle").addEventListener("input", (e) => { S.legend.title = e.target.value; later(200); });
-    $("dataText").addEventListener("input", (e) => { S.data.text = e.target.value; S.data.file = ""; ctx.bigText = ""; });
+    $("dataText").addEventListener("input", (e) => { S.data.text = e.target.value; S.data.origin = S.data.file = ""; ctx.bigText = ""; });
     const newData = () => { S.data.by = null; S.data.labels = null; S.compare.enabled=false; S.timeline.enabled=false; };
     $("dataApply").onclick = () => {
       S.data.source = "table";
@@ -1040,7 +1138,7 @@
       const dr = dataResult();
       if (dr && dr.matched) toast(`지도에서 ${Object.keys(dr.fills).length}곳을 칠했습니다`);
     };
-    $("dataClear").onclick = () => { S.data.text = ""; S.data.file = ""; ctx.bigText = ""; $("dataText").value = ""; newData(); render(); };
+    $("dataClear").onclick = () => { S.data.text = S.data.origin = S.data.file = ""; ctx.bigText = ""; $("dataText").value = ""; newData(); render(); };
     // 예시: 지금 보이는 지역 이름으로 무작위 숫자 표를 만든다 (열 이름에 "(예시)"를 붙여 실제 통계와 헷갈리지 않게)
     document.querySelectorAll("[data-sample]").forEach((btn) => (btn.onclick = () => {
       const lv = drawnLevels()[0];
@@ -1062,7 +1160,7 @@
       } else {
         text = "지역\t값(예시)\n" + ids.map((id) => `${nm(id)}\t${rnd(20, 200)}`).join("\n");
       }
-      S.data.text = text; S.data.file = ""; ctx.bigText = "";
+      S.data.text = text; S.data.origin = S.data.file = ""; ctx.bigText = "";
       $("dataText").value = text;
       $("dataApply").click();
     }));
@@ -1075,10 +1173,10 @@
       const lines = text.split(/\r?\n/).filter((l) => l.trim()).length;
       S.data.source = "table";
       if (text.length > 150000) {
-        ctx.bigText = text; S.data.file = f.name; S.data.text = "";
+        ctx.bigText = text; S.data.file = f.name; S.data.text = S.data.origin = "";
         $("dataText").value = `[파일] ${f.name} — ${lines.toLocaleString("ko-KR")}줄 (지우기를 누르면 직접 붙여넣을 수 있습니다)`;
       } else {
-        S.data.text = text; S.data.file = ""; ctx.bigText = "";
+        S.data.text = text; S.data.origin = S.data.file = ""; ctx.bigText = "";
         $("dataText").value = text;
       }
       newData();

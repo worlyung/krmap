@@ -46,6 +46,7 @@ description: 대한민국 행정구역(시도·시군구·읍면동) 지도를 S
 - 값을 높이로 보여 주려면 `"height3d": true` (개수에 알맞다. 음수나 비율은 `"heightStyle": "같은 두께"`).
 - 두 값의 관계 · 구성 · 쏠림처럼 순위 말고도 볼 것이 있으면 `"graphs": ["관계 보기", "구성 비교"]`. 종류와 칸은 `docs/automation.md` 의 "분석 그래프".
 - 지역과 상관없는 표(연도 · 달 · 분야별)는 지도를 만들지 말고 `krmap slides 표.csv --title 제목 --out 이름.html` (명령줄만, MCP 에는 없다).
+- KOSIS 시도 · 시군구 지표: `node --env-file=.env tools/kosis.mjs --table <표ID> --out out/표.tsv` 로 받아 `"data": {"file": ...}` 로 넘긴다. KOSIS 지역 번호는 행정구역 코드와 다르니 번호로 잇지 않는다.
 - 통계 MCP(KOSIS 등)가 함께 붙어 있으면: 그 MCP 로 지역별 값을 받아 `"data": {"rows": [...]}` 로 넘기고, 표 이름 · 표 ID · 기준 시점을 `"source": "통계청 KOSIS, …(DT_…)"` 에 적는다. 숫자를 지어내지 않는다. `unmatched` 가 있으면 이름을 고쳐 다시.
 - 색은 사용자가 말한 색 하나를 `"baseColor"` 로 (회사 색 등). 분위기를 말하면 `"look"`: 유리(글라스모피즘) · 입체 · 소프트(뉴모피즘) · 네온.
 - 여러 지역을 같은 형식으로 여러 장: `"each": "시도"` 또는 `"each": {"in": "충청남도", "unit": "시군구"}`, 제목에 `{지역}`. 결과는 PPTX 한 파일.

@@ -16,6 +16,9 @@ const St = require("../web/state.js");
 const Px = require("../web/pptx.js");
 const Cl = require("../web/colors.js");
 const A = require("../web/advanced.js");
+const G = require("../web/charts.js");
+const Sl = require("../web/slides.js");
+export const Tb = require("../web/tables.js");
 import { parseCharts, chartSpecs, composeBoard } from "./charts.mjs";
 export { R, X, Pn, St, Cl };
 
@@ -380,10 +383,19 @@ export async function specToState(D, spec, opts = {}) {
   if(spec.infographic) S.infographic=Object.assign(S.infographic,spec.infographic);
   if(spec.compare) S.compare=Object.assign(S.compare,{enabled:true},spec.compare);
   if(spec.timeline) S.timeline=Object.assign(S.timeline,{enabled:true},spec.timeline);
+  if(spec.graphs) {
+    S.graphs=G.parse(spec.graphs,spec.chartHighlight?resolveRegion(D,spec.chartHighlight).key:"");
+    const duel=S.graphs.cols.duel;
+    for(const k of ["a","b"])if(duel&&duel[k])duel[k]=resolveRegion(D,duel[k]).key;
+  }
   if(spec.report) S.report=Object.assign(S.report,{enabled:true},typeof spec.report === "object"?spec.report:{});
   // 원 크기(버블): 인구·매출처럼 "개수"인 값은 면 색보다 원 크기가 정직하다
   if (spec.bubbles || spec.symbol === "bubble" || spec.symbol === "원") S.data.symbol = "bubble";
   if (spec.bubbleScale != null) S.data.bubbleScale = +spec.bubbleScale;
+  // 3D 높이: 값만큼 솟은 기둥 지도
+  if (spec.height3d || spec.symbol === "height" || spec.symbol === "3D") S.data.symbol = "height";
+  for (const k of ["yaw", "tilt", "heightScale"]) if (spec[k] != null) S.data[k] = +spec[k];
+  if (spec.heightStyle != null) S.data.heightStyle = spec.heightStyle;
   if (spec.showValues === false) S.data.showValues = false;
 
   // 지점 핀
@@ -610,4 +622,9 @@ export async function renderSpec(spec, opts = {}) {
   return renderState(D, stats, S, bigText, Object.assign({ formats: spec.formats, width: spec.width, name: spec.name, charts }, opts, { out: opts.out || spec.out }));
 }
 export { isDeck };
+/** 지도 없이 표만으로 HTML 슬라이드 (web/slides.js 의 deck). 글꼴까지 담아 파일 하나로 열린다 */
+export function deckHtml(spec) {
+  const css = [[400, "Regular"], [500, "Medium"], [600, "SemiBold"], [700, "Bold"]].map(([w, n]) => `@font-face{font-family:Pretendard;font-weight:${w};src:url(data:font/woff2;base64,${fs.readFileSync(path.join(ROOT, `web/vendor/fonts/Pretendard-${n}.subset.woff2`)).toString("base64")}) format("woff2")}`).join("");
+  return Sl.deck(spec, css);
+}
 export const tmpDir = () => fs.mkdtempSync(path.join(os.tmpdir(), "krmap-"));

@@ -16,6 +16,7 @@ const HELP = `krmap — 대한민국 행정구역 지도 (시도·시군구·읍
   krmap stats --in <지역> --unit 시군구   한 지역 안의 시군구(또는 읍면동) 전부
   krmap indicators                       기본 통계 지표 목록
   krmap pins <목록.csv>                  주소·좌표 → 핀 자리 확인
+  krmap slides <표.csv | 자료.json> --title 제목 --out 이름.html   지도 없이 표만으로 HTML 슬라이드 (docs/automation.md)
   모든 명령에 --json 을 붙이면 결과를 JSON 으로 냅니다 (에이전트용)
 
 render 옵션
@@ -45,7 +46,10 @@ render 옵션
   --label-place side         이름 자리: auto(지역 안, 안 들어가면 지시선) / side(양옆 줄)
   --no-leaders               안 들어가는 이름을 지시선으로 빼지 않고 생략
   --bubbles                  색 대신 원 크기로 (인구·매출 같은 개수)
+  --3d                       값만큼 솟은 3D 높이 지도 (--yaw 방향 -180~180, --tilt 기울기 20~85, --height-scale 높이 배율 0.2~2)
+  --height-style 막대        3D 모양: 지역기둥 / 막대 / 뾰족탑 / 떠있는판 / 같은두께
   --charts all               지도 옆에 순위 막대 · 분포 차트 (rank / distribution 하나만도)
+  --graphs 관계,구성,쏠림     지도 옆 분석 그래프: 순위 / 전국 / 관계 / 늘고 / 구성 / 쏠림 / 한눈 / 두곳 / 아이콘 / 100명 / 숫자 (all 이면 모두)
   --chart-highlight 화성시    차트에서 강조할 지역
   --distinct                 이웃끼리 색 다르게
   --aspect 16:9              그림 비율: 16:9 / 4:3 / 1:1
@@ -76,7 +80,7 @@ const opts = {
   palette: { type: "string" }, steps: { type: "string" }, method: { type: "string" },
   pins: { type: "string" }, "no-geocode": { type: "boolean" }, "color-by-pins": { type: "boolean" }, "pin-shape": { type: "string" }, "pin-color": { type: "string" },
   title: { type: "string" }, subtitle: { type: "string" }, source: { type: "boolean" }, legend: { type: "string" }, "legend-title": { type: "string" },
-  labels: { type: "string" }, "label-place": { type: "string" }, bubbles: { type: "boolean" }, charts: { type: "string" }, "chart-highlight": { type: "string" }, "no-leaders": { type: "boolean" }, aspect: { type: "string" }, sido17: { type: "boolean" }, "split-gu": { type: "boolean" },
+  labels: { type: "string" }, "label-place": { type: "string" }, bubbles: { type: "boolean" }, "3d": { type: "boolean" }, yaw: { type: "string" }, tilt: { type: "string" }, "height-scale": { type: "string" }, "height-style": { type: "string" }, charts: { type: "string" }, graphs: { type: "string" }, "chart-highlight": { type: "string" }, "no-leaders": { type: "boolean" }, aspect: { type: "string" }, sido17: { type: "boolean" }, "split-gu": { type: "boolean" },
   format: { type: "string" }, out: { type: "string" }, width: { type: "string" }, "png-scale": { type: "string" }, font: { type: "string" },
   depth: { type: "string" }, each: { type: "string" }, "each-unit": { type: "string" }, indicators: { type: "string" }, in: { type: "string" }, limit: { type: "string" },
 };
@@ -126,7 +130,13 @@ function specFromFlags(v) {
   if (v.labels) spec.labels = ["all", "none", "side"].includes(v.labels) ? v.labels : list(v.labels);
   if (v["label-place"]) spec.labelPlace = v["label-place"];
   if (v.bubbles) spec.bubbles = true;
+  if (v["3d"]) spec.height3d = true;
+  if (v.yaw != null) spec.yaw = +v.yaw;
+  if (v.tilt != null) spec.tilt = +v.tilt;
+  if (v["height-style"]) spec.heightStyle = v["height-style"];
+  if (v["height-scale"] != null) spec.heightScale = +v["height-scale"];
   if (v.charts != null) spec.charts = ["true", "all", "전부"].includes(v.charts) ? true : list(v.charts);
+  if (v.graphs) spec.graphs = ["true", "all", "전부"].includes(v.graphs) ? true : list(v.graphs);
   if (v["chart-highlight"]) spec.chartHighlight = v["chart-highlight"];
   if (v["no-leaders"]) spec.leaders = false;
   if (v.aspect) spec.aspect = v.aspect;
@@ -146,6 +156,22 @@ async function main() {
   const { values: v, positionals } = parseArgs({ options: opts, allowPositionals: true, strict: true });
   const [cmd, ...args] = positionals;
   if (!cmd || v.help || cmd === "help") { process.stdout.write(HELP); return; }
+  if (cmd === "slides") {
+    const file = path.resolve(args[0] || ""), out = path.resolve(v.out || path.join("out", path.basename(file, path.extname(file)) + ".html"));
+    const text = K.decodeText(fs.readFileSync(file));
+    let spec;
+    if (/\.json$/i.test(file)) spec = JSON.parse(text);
+    else {
+      const p = K.Tb.plan(text, { title: v.title });
+      spec = Object.assign(p.spec, { slides: p.spec.slides.filter((_, i) => p.picks[i].on) });
+      p.notes.forEach((n) => process.stderr.write(n + "\n"));
+    }
+    const html = K.deckHtml(spec);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, html);
+    print({ files: [out] }, v.json, (r) => "만든 파일:\n  " + r.files[0]);
+    return;
+  }
   const { D, stats } = K.loadData();
   if (v.sido17) K.R.useSido17(D, true);
 

@@ -40,7 +40,7 @@
       explodeAmt: 0.25,
       tileGap: 0.1,
       heading: { title: "", subtitle: "", note: false, noteText: "" },
-      data: { source: "", text: "", file: "", palette: "blue", steps: 5, method: "quantile", showValues: true, by: null, labels: null, symbol: "fill", bubbleScale: 1, cuts:[], statuses:false },
+      data: { source: "", text: "", file: "", palette: "blue", steps: 5, method: "quantile", showValues: true, by: null, labels: null, symbol: "fill", bubbleScale: 1, yaw: -20, tilt: 45, heightScale: 1, heightStyle: "block", cuts:[], statuses:false },
       pins: { text: "", items: [], shape: "pin", color: "#E5484D", size: 1, labels: true, byCat: true, online: true },
       groups: [], // [{id, name, color}] — 지역의 styles[key].group 으로 연결
       activeGroup: null,
@@ -68,6 +68,7 @@
       compare: {enabled:false,before:"",after:"",difference:true},
       timeline: {enabled:false,columns:[],index:0},
       report: {enabled:false,title:"주요 수치",summary:""},
+      graphs: { on: [], hi: "", cols: {} }, // 지도 옆 분석 그래프 (charts.js)
       infographic: {arrows:{enabled:false,first:"",second:"",scale:1,unit:"",firstColor:"#168CCD",secondColor:"#DB424D"},bars:{enabled:false,columns:[],colors:[],sort:"region",title:"지역별 비교",unit:""}},
     };
   }
@@ -218,12 +219,14 @@
     return (m >= 5 ? 5 : m >= 2 ? 2 : 1) * p;
   }
   /** 원 크기(버블) 지도인가: 숫자 데이터이고 타일 배치가 아닐 때 */
-  const bubbleOn = (S, dr) => S.data.symbol === "bubble" && dr && dr.kind === "num" && dr.nums && S.layout !== "square" && S.layout !== "hex";
+  const numOn = (S, dr) => dr && dr.kind === "num" && dr.nums && S.layout !== "square" && S.layout !== "hex";
+  const bubbleOn = (S, dr) => S.data.symbol === "bubble" && numOn(S, dr);
+  const heightOn = (S, dr) => S.data.symbol === "height" && numOn(S, dr);
   /** 데이터 색 · 그룹 색 · 값 · 범례 · 제목 · 핀 */
   function extras(D, S, ctx) {
     const fills = {}, values = {};
     let items = [];
-    let bubbles = null, sizes = null;
+    let bubbles = null, sizes = null, relief = null;
     const dr = dataResult(D, S, ctx);
     if (dr) {
       if (S.data.showValues) Object.assign(values, dr.values);
@@ -240,9 +243,10 @@
       } else {
         Object.assign(fills, dr.fills);
         items = dr.legend.items.slice();
+        if (heightOn(S, dr)) relief = { heights: dr.nums, max: S.data.heightMax, yaw: S.data.yaw, tilt: S.data.tilt, scale: S.data.heightScale, style: S.data.heightStyle, ink: S.colors.text };
       }
       const statusColors={missing:"#E8ECF0",zero:"#FFFFFF",excluded:"#697586"};
-      const statusNames={missing:"자료 없음 (빗금)",zero:"0",excluded:"분석 제외"};
+      const statusNames={missing:relief?"자료 없음":"자료 없음 (빗금)",zero:"0",excluded:"분석 제외"};
       for(const key in dr.statuses)fills[key]=statusColors[dr.statuses[key]];
       for(const s of Object.keys(statusColors))if(Object.values(dr.statuses).includes(s))items.push({color:statusColors[s],label:statusNames[s]});
     }
@@ -260,6 +264,7 @@
       fills,
       values,
       bubbles,
+      relief,
       legend: items.length || sizes ? { title: S.legend.title || (dr && dr.legend.title) || "", items, sizes, pos: S.legend.pos } : null,
       heading: { title: regionTitle(D, S, S.heading.title), subtitle: S.heading.subtitle, note: S.heading.note ? sourceNote(D, S, ctx) : "" },
       pins: S.pins.items.filter((it) => it.x != null).map((it) => ({
@@ -357,13 +362,14 @@
       width: width || 1600,
       colors: Object.assign({}, S.colors, { bg: S.fillBg ? S.colors.bg : null }),
     };
-    const ls = lookStyle(S);
+    const ex = extras(D, S, ctx);
+    const ls = ex.relief ? null : lookStyle(S); // 3D 높이는 기본 디자인으로 그린다
     if (ls) {
       o.look = S.look;
       o.backdrop = ls.backdrop;
       Object.assign(o.colors, ls.colors);
     }
-    Object.assign(o, extras(D, S, ctx));
+    Object.assign(o, ex);
     if (S.mode === "pick") {
       o.pick = { lv: eff(S, S.pick.lv), ids: S.pick.ids, fit: S.pick.fit, hideOthers: S.pick.hideOthers };
     } else if (S.mode === "all") {
@@ -373,6 +379,7 @@
     } else {
       Object.assign(o, { target: S.target, depth: S.depth, nbLevel: eff(S, S.nbLevel), inner: innerFor(D, S, S.target), context: S.context });
     }
+    if (o.relief) Object.assign(o, { insets: [], leaders: false, labelPlace: "auto", shadow: false });
     return o;
   }
 
@@ -384,7 +391,7 @@
   const api = {
     buildScene, htmlFrames,
     PRESETS, PIN_COLORS, LOOKS, lookId, lookStyle, paletteOf, defaultState, mergeState, serialize, createContext,
-    eff, innerFor, needsEmd, drawnLevels, visibleKeys, dataText, dataset, dataResult, bubbleOn, regionTitle, pinCats, sourceNote, extras, sceneOptions, version,
+    eff, innerFor, needsEmd, drawnLevels, visibleKeys, dataText, dataset, dataResult, bubbleOn, heightOn, regionTitle, pinCats, sourceNote, extras, sceneOptions, version,
   };
   return api;
 });

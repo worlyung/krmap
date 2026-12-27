@@ -57,7 +57,7 @@
     return {width:Math.max(lastScene.width,lastScene.height*ratio),height:Math.max(lastScene.height,lastScene.width/ratio)};
   }
   function targetBounds(scene) {
-    if (S.mode !== "around" || !scene.projectPoint || scene.tiles || S.compare.enabled || S.report.enabled || S.infographic.bars?.enabled) return null;
+    if (S.mode !== "around" || !scene.projectPoint || scene.tiles || scene.relief || S.graphs.on.length || S.compare.enabled || S.report.enabled || S.infographic.bars?.enabled) return null;
     const f=D[S.target.lv]?.[S.target.id];
     if (!f) return null;
     const off=S.offsets[S.target.lv+":"+S.target.id] || [0,0];
@@ -68,7 +68,7 @@
   }
   function showView() {
     const svg=$("map").querySelector("svg");
-    if (!svg || !lastScene || !viewBox) return;
+    if (!svg || !lastScene || !viewBox || S.panel === "table") return; // 숨은 지도는 크기가 0이라 배율을 셈할 수 없다
     const frame=viewFrame(),ratio=frame.width/frame.height;
     const w=Math.max(viewBox[2],viewBox[3]*ratio),h=w/ratio;
     viewBox=[viewBox[0]+(viewBox[2]-w)/2,viewBox[1]+(viewBox[3]-h)/2,w,h];
@@ -224,14 +224,16 @@
     catch (e) { toast(e.message); return; }
     lastScene = scene;
     $("map").innerHTML = R.toSVG(scene, { interactive: true });
-    const nextViewKey=JSON.stringify([S.mode,S.target,S.layout,S.look,S.inner,S.pick.ids,scene.width,scene.height,S.compare.enabled]);
+    const nextViewKey=JSON.stringify([S.mode,S.target,S.layout,S.look,S.inner,S.pick.ids,scene.width,scene.height,S.compare.enabled,!!scene.relief]);
     if (!viewBox || viewKey!==nextViewKey) viewBox=V.focus(S.look==='regionDots'?viewFrame():scene,targetBounds(scene));
     viewKey=nextViewKey;
     showView();
     $("slide").style.background = S.fillBg ? S.colors.bg : "#FFFFFF";
     renderInfo(scene);
+    if (scene.hiddenLabels) $("meta").textContent += ` · 가려진 이름 ${scene.hiddenLabels}곳`;
     if (scene.warning) $("meta").innerHTML += ` · <span class="warn">${scene.warning}</span>`;
     renderDataReport();
+    renderGraphs();
     if (advancedUI) advancedUI.refresh();
     recordHistory();
     renderLabelPick(scene);
@@ -257,6 +259,66 @@
     b.title = f.full;
     b.onclick = onclick;
     return b;
+  }
+
+  /** 분석 그래프 고르기: 종류 칩과, 켠 그래프가 쓸 열 · 지역 */
+  let graphSig = "";
+  function renderGraphs() {
+    const G = window.KRMapCharts, g = S.graphs, ds = St.dataset(D, S, ctx);
+    $("graphBox").hidden = !ds;
+    if (!ds) return;
+    const nums = ds.columns.filter((c) => c.kind !== "text");
+    const regions = [...St.visibleKeys(D, S)].map((k) => { const [lv, id] = k.split(":"); return [k, D[lv][id].full]; });
+    const sig = JSON.stringify([g, nums.map((c) => [c.id, c.name]), regions.map((r) => r[0])]);
+    if (sig === graphSig) return;
+    graphSig = sig;
+    const toggle = (box, name, on, fn, disabled) => {
+      const b = document.createElement("button");
+      b.className = "chip" + (on ? " on" : "");
+      b.textContent = name;
+      b.setAttribute("aria-pressed", String(!!on));
+      b.disabled = !!disabled;
+      b.onclick = fn;
+      box.appendChild(b);
+    };
+    const choose = (box, name, list, value, fn) => {
+      const label = document.createElement("label"), sel = document.createElement("select");
+      label.className = "graphsel";
+      label.append(name, sel);
+      sel.className = "field";
+      list.forEach(([v, t]) => sel.add(new Option(t, v)));
+      sel.value = value;
+      sel.onchange = () => { fn(sel.value); render(); };
+      box.appendChild(label);
+    };
+    const types = $("graphTypes"), opts = $("graphOpts");
+    const open = new Set([...opts.querySelectorAll("details[open]")].map((d) => d.dataset.t));
+    types.innerHTML = opts.innerHTML = "";
+    for (const t of G.TYPES) toggle(types, t.name, g.on.includes(t.id), () => { S.graphs = Object.assign({}, g, { on: g.on.includes(t.id) ? g.on.filter((x) => x !== t.id) : g.on.concat(t.id) }); render(); });
+    if (!g.on.length) return;
+    choose(opts, "강조할 지역", [["", "자동"]].concat(regions), g.hi || "", (v) => (S.graphs = Object.assign({}, S.graphs, { hi: v })));
+    const set = (t, patch) => { S.graphs = Object.assign({}, S.graphs, { cols: Object.assign({}, S.graphs.cols, { [t]: Object.assign({}, (S.graphs.cols || {})[t], patch) }) }); };
+    for (const t of G.TYPES) {
+      if (!g.on.includes(t.id) || !(t.fields || t.list)) continue;
+      const now = G.columnsOf(ds, g, t.id), mine = (g.cols || {})[t.id] || {};
+      const box = document.createElement("details"), sum = document.createElement("summary");
+      box.dataset.t = t.id;
+      box.open = open.has(t.id);
+      sum.textContent = t.name + " 설정";
+      box.appendChild(sum);
+      for (const [k, name] of t.fields || []) choose(box, name, (k === "size" ? [["none", "모두 같게"]] : []).concat(nums.map((c) => [c.id, c.name])), now.fields[k] ? now.fields[k].id : "none", (v) => set(t.id, { [k]: v }));
+      if (t.icon) choose(box, "아이콘", [["", "자동"]].concat(window.KRMapIcons.ICONS.map((i) => [i.id, i.name])), mine.icon || "", (v) => set(t.id, { icon: v }));
+      for (const [k, name] of t.regions || []) choose(box, name, [["", "자동"]].concat(regions), mine[k] || "", (v) => set(t.id, { [k]: v }));
+      if (t.list) {
+        const lbl = document.createElement("span"), chips = document.createElement("div"), ids = now.list.map((c) => c.id);
+        lbl.className = "lbl";
+        lbl.textContent = `${t.list} (${t.max}개까지)`;
+        chips.className = "chips";
+        for (const c of nums) { const has = ids.includes(c.id); toggle(chips, c.name, has, () => { set(t.id, { list: has ? ids.filter((x) => x !== c.id) : nums.map((q) => q.id).filter((q) => q === c.id || ids.includes(q)) }); render(); }, !has && ids.length >= t.max); }
+        box.append(lbl, chips);
+      }
+      opts.appendChild(box);
+    }
   }
 
   function renderInfo(scene) {
@@ -339,6 +401,13 @@
   }
 
   // ---------- 조작판 ----------
+  const HEIGHT_NOTE = {
+    block: "값이 클수록 지역이 통째로 높이 솟습니다.",
+    bar: "지역마다 막대를 세웁니다. 땅이 넓다고 커 보이지 않습니다.",
+    spike: "가느다란 뿔을 세웁니다. 지역이 많은 전국 지도에 어울립니다.",
+    float: "값이 클수록 얇은 판이 높이 뜹니다.",
+    slab: "두께는 모두 같고 값은 색으로만 보입니다. 비율이나 증감률에 어울립니다.",
+  };
   function seg(id, get, set) {
     const el = $(id);
     el.addEventListener("click", (e) => {
@@ -397,6 +466,7 @@
     $("explodeRow").hidden = S.layout !== "explode";
     $("tileGapRow").hidden = $("tileNote").hidden = !(S.layout === "square" || S.layout === "hex");
     document.querySelectorAll(".pane").forEach((el) => (el.hidden = (el.dataset.pane === "look" ? "region" : el.dataset.pane) !== S.panel));
+    tblPanel();
     $("clickGroup").hidden = !S.groups.length;
     const setVal = (id, v) => { if (document.activeElement !== $(id)) $(id).value = v; };
     setVal("hTitle", S.heading.title);
@@ -409,6 +479,12 @@
     $("dataSymbol")._sync();
     const bubble = S.data.symbol === "bubble";
     $("bubbleRow").hidden = !bubble;
+    const height = S.data.symbol === "height";
+    $("heightRow").hidden = !height;
+    $("heightStyle")._sync();
+    $("heightNote").textContent = HEIGHT_NOTE[S.data.heightStyle] || HEIGHT_NOTE.block;
+    $("bubbleNote").hidden = height;
+    ["yaw", "tilt", "heightScale"].forEach((id) => ($(id).value = String(S.data[id])));
     $("bubbleScale").value = String(S.data.bubbleScale || 1);
     ["paletteLbl", "palettes"].forEach((id) => ($(id).hidden = bubble));
     $("dataSteps").closest(".row").hidden = bubble;
@@ -537,13 +613,13 @@
       viewBox=V.zoom(viewFrame(),viewBox,e.deltaY<0?1.15:1/1.15,[(p.x-viewBox[0])/viewBox[2],(p.y-viewBox[1])/viewBox[3]]);
       showView();
     },{passive:false,capture:true});
-    const mapPan=$("map");let pan=null;
+    const mapPan=$("map");let pan=null,turnFrame=0;
     mapPan.style.touchAction='none';
     mapPan.addEventListener('pointerdown',e=>{
       if(e.button!==0||!viewBox||!lastScene||e.target.closest('button,a'))return;
       if(S.clickAction==='edit'&&e.target.closest('[data-id]'))return;
       const matrix=mapPan.querySelector('svg')?.getScreenCTM();if(!matrix)return;
-      pan={id:e.pointerId,x:e.clientX,y:e.clientY,box:viewBox.slice(),k:1/matrix.a,moved:false};
+      pan={id:e.pointerId,x:e.clientX,y:e.clientY,box:viewBox.slice(),k:1/matrix.a,moved:false,turn:lastScene.relief&&!e.shiftKey?{yaw:S.data.yaw,tilt:S.data.tilt}:null};
     });
     mapPan.addEventListener('pointermove',e=>{
       if(!pan||e.pointerId!==pan.id)return;
@@ -551,9 +627,16 @@
       if(!pan.moved&&Math.hypot(dx,dy)<4)return;
       if(!pan.moved)mapPan.setPointerCapture(e.pointerId);
       pan.moved=true;e.preventDefault();mapPan.classList.add('panning');
+      if(pan.turn){
+        S.data.yaw=Math.round(((pan.turn.yaw-dx*.4+180)%360+360)%360-180);
+        S.data.tilt=Math.round(Math.max(20,Math.min(85,pan.turn.tilt+dy*.3)));
+        // 돌리는 동안은 지도만 한 화면에 한 번씩 다시 그리고, 놓을 때 나머지를 맞춘다
+        turnFrame=turnFrame||requestAnimationFrame(()=>{turnFrame=0;lastScene=St.buildScene(D,S,ctx,1600);mapPan.innerHTML=R.toSVG(lastScene,{interactive:true});showView();});
+        return;
+      }
       viewBox=[pan.box[0]-dx*pan.k,pan.box[1]-dy*pan.k,pan.box[2],pan.box[3]];showView();
     });
-    const endPan=e=>{if(!pan||e.pointerId!==pan.id)return;if(pan.moved)suppressMapClickUntil=Date.now()+400;pan=null;mapPan.classList.remove('panning');if(mapPan.hasPointerCapture(e.pointerId))mapPan.releasePointerCapture(e.pointerId);};
+    const endPan=e=>{if(!pan||e.pointerId!==pan.id)return;if(pan.moved)suppressMapClickUntil=Date.now()+400;const turned=pan.moved&&pan.turn;pan=null;mapPan.classList.remove('panning');if(mapPan.hasPointerCapture(e.pointerId))mapPan.releasePointerCapture(e.pointerId);if(turned){cancelAnimationFrame(turnFrame);turnFrame=0;render();}};
     mapPan.addEventListener('pointerup',endPan);mapPan.addEventListener('pointercancel',endPan);
     window.addEventListener("resize",()=>{if(lastScene)showView();});
     seg("mode", () => S.mode, (v) => {
@@ -599,7 +682,7 @@
     seg("layout", () => S.layout, (v) => (S.layout = v));
     seg("look", () => S.look || "flat", (v) => (S.look = v));
     seg("legPos", () => S.legend.pos, (v) => (S.legend.pos = v));
-    seg("ptab", () => S.panel, (v) => (S.panel = v));
+    seg("ptab", () => S.panel, (v) => { S.panel = v; tblPanel(); });
     $("tileGap").addEventListener("input", (e) => { S.tileGap = +e.target.value; clearTimeout(bindControls._t); bindControls._t = setTimeout(render, 40); });
     bindExtras();
     $("explodeAmt").addEventListener("input", (e) => { S.explodeAmt = +e.target.value; clearTimeout(bindControls._t); bindControls._t = setTimeout(render, 40); });
@@ -694,6 +777,9 @@
       setTarget({ lv, id });
     });
 
+    $("slidesOpen").onclick = () => D && openSlides(slidesHtml);
+    bindTable();
+    $("slidesSave").onclick = () => D && saveSlides(slidesHtml);
     $("dlSvg").onclick = exportSVG;
     $("dlPng").onclick = exportPNG;
     $("dlPptx").onclick = exportPPTX;
@@ -985,10 +1071,7 @@
       const f = e.target.files && e.target.files[0];
       e.target.value = "";
       if (!f) return;
-      const buf = await f.arrayBuffer();
-      // 행정안전부 CSV 는 EUC-KR(CP949)인 경우가 많다: UTF-8 로 깨지면 EUC-KR 로 다시 읽는다
-      let text = new TextDecoder("utf-8").decode(buf);
-      if (text.includes("\uFFFD")) { try { text = new TextDecoder("euc-kr").decode(buf); } catch (err) { /* 그대로 */ } }
+      const text = await fileText(f);
       const lines = text.split(/\r?\n/).filter((l) => l.trim()).length;
       S.data.source = "table";
       if (text.length > 150000) {
@@ -1040,6 +1123,8 @@
     $("dataSteps").onchange = (e) => { S.data.steps = +e.target.value; render(); };
     seg("dataSymbol", () => S.data.symbol || "fill", (v) => (S.data.symbol = v));
     $("bubbleScale").addEventListener("input", (e) => { S.data.bubbleScale = +e.target.value; clearTimeout(bindControls._b); bindControls._b = setTimeout(render, 50); });
+    seg("heightStyle", () => S.data.heightStyle || "block", (v) => (S.data.heightStyle = v));
+    for (const id of ["yaw", "tilt", "heightScale"]) $(id).addEventListener("input", (e) => { S.data[id] = +e.target.value; clearTimeout(bindControls._h); bindControls._h = setTimeout(render, 50); });
     $("dataMethod").onchange = (e) => { S.data.method = e.target.value; render(); };
     $("dataValues").onchange = (e) => { S.data.showValues = e.target.checked; render(); };
     const GROUP_COLORS = ["#EF6B4C", "#14A37F", "#F2B33D", "#8B5CF6", "#3361E0", "#E0559A", "#4BB3D9", "#8C6D46"];
@@ -1259,7 +1344,7 @@
       e.preventDefault();
     });
     map.addEventListener("pointermove", (e) => {
-      if (!drag) return;
+      if (!drag || lastScene.relief) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) < 4) return;
       if (!drag.moved) { drag.moved = true; map.classList.add("dragging"); drag.els.forEach((el) => el.parentNode.appendChild(el)); }
@@ -1336,10 +1421,96 @@
     (window.KRMAP.waiting.emd = window.KRMAP.waiting.emd || []).push(() => { if (document.activeElement === q) show(); });
   }
 
+  // ---------- 지도 없이 만들기 (통계 탭) ----------
+  const TBL_SAMPLE = {
+    year: ["축제 5년 (예시 수치)", "연도\t방문객(명)\t매출(백만원)\t만족도(점)\n2021\t42000\t180\t78.2\n2022\t81000\t420\t81.5\n2023\t96000\t515\t83.1\n2024\t118000\t640\t84.9\n2025\t143000\t790\t88.4"],
+    kind: ["축제 프로그램 (예시 수치)", "프로그램\t참여 인원(명)\t공연 횟수(회)\n국악 공연\t18200\t24\n마당극\t12400\t12\n전통 체험\t26800\t40\n먹거리 장터\t41000\t10\n야간 행진\t9600\t4\n합계\t108000\t90"],
+    part: ["방문객 나이 (예시 수치)", "행사\t10대 이하\t20~30대\t40~50대\t60대 이상\t합계\n봄 축제\t3200\t8400\t9100\t4300\t25000\n여름 음악회\t2100\t12900\t6200\t1800\t23000\n가을 축제\t5400\t9800\t13600\t7200\t36000"],
+  };
+  let tbl = null, tblTimer = 0, tblRun = 0; // tbl: {spec, picks, notes}
+  const tblKeep = (v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem("krmap-table") || "null"); localStorage.setItem("krmap-table", JSON.stringify(v)); } catch (e) { /* 저장이 막힌 화면 */ } return null; };
+  async function tblHtml() {
+    const slides = tbl ? tbl.spec.slides.filter((_, i) => tbl.picks[i].on) : [];
+    if (!slides.length) throw new Error(tbl ? "넣을 장을 하나 이상 골라 주세요" : "표를 먼저 붙여넣어 주세요");
+    return window.KRMapSlides.deck(Object.assign({}, tbl.spec, { slides }), await embeddedFonts());
+  }
+  /** 고른 장으로 미리보기를 다시 그린다 */
+  async function tblShow() {
+    const run = ++tblRun, view = $("tblView"), empty = $("tblEmpty");
+    let html = "", why = "왼쪽에 표를 붙여넣으면 여기에 슬라이드가 나옵니다.";
+    if (tbl) try { html = await tblHtml(); } catch (e) { why = e.message; }
+    if (run !== tblRun) return;
+    view.hidden = !html;
+    empty.hidden = !!html;
+    empty.textContent = why;
+    if (html) view.srcdoc = html; else view.removeAttribute("srcdoc");
+  }
+  /** 붙여넣은 글(표 또는 슬라이드 자료 JSON)을 읽는다. 껐던 장은 제목이 같으면 꺼진 채로 둔다 */
+  function tblRead() {
+    const text = $("tblText").value, was = new Map((tbl ? tbl.picks : []).map((p) => [p.title, p.on])), opt = { title: $("tblTitle").value, source: $("tblSource").value, color: $("tblColor").value };
+    tblKeep(text.length < 200000 ? { text, title: opt.title, source: opt.source, color: opt.color } : null);
+    let msg = "";
+    tbl = null;
+    try {
+      if (/^\s*\{/.test(text)) {
+        const spec = JSON.parse(text);
+        if (!Array.isArray(spec.slides) || !spec.cover) throw new Error("슬라이드 자료 파일이 아닙니다");
+        if (opt.title) spec.title = opt.title;
+        if (opt.source) spec.source = opt.source;
+        spec.color = opt.color;
+        const cards = spec.slides.map((s) => window.KRMapSlides.tableCard(spec, s).card), good = cards.map((c) => !c.msg);
+        spec.slides = spec.slides.filter((_, i) => good[i]);
+        tbl = { spec, picks: cards.filter((c) => !c.msg).map((c) => ({ title: c.title, say: c.say.replace(/[\u0001\u0002]/g, ""), on: true })), notes: [] };
+      } else if (text.trim()) tbl = window.KRMapTables.plan(text, opt);
+      if (tbl) { tbl.picks.forEach((p) => { if (was.has(p.title)) p.on = was.get(p.title); }); msg = [`${tbl.picks.length}장을 만들 수 있습니다`].concat(tbl.notes).join("\n"); }
+    } catch (e) { msg = e instanceof SyntaxError ? "자료 파일을 읽지 못했습니다" : e.message; }
+    $("tblReport").textContent = msg;
+    $("tblBox").hidden = !tbl;
+    const box = $("tblPicks");
+    box.innerHTML = "";
+    if (tbl) tbl.picks.forEach((p) => {
+      const l = document.createElement("label"), c = document.createElement("input"), b = document.createElement("span"), n = document.createElement("span");
+      l.className = "tblpick"; c.type = "checkbox"; c.checked = p.on; b.textContent = p.title; n.className = "note"; n.textContent = p.say;
+      c.onchange = () => { p.on = c.checked; tblShow(); };
+      l.append(c, b, n);
+      box.appendChild(l);
+    });
+    tblShow();
+  }
+  function bindTable() {
+    const later = () => { clearTimeout(tblTimer); tblTimer = setTimeout(tblRead, 500); }, put = (text, title) => { $("tblText").value = text; $("tblTitle").value = title || ""; tbl = null; tblRead(); };
+    const kept = tblKeep();
+    if (kept) { $("tblText").value = kept.text || ""; $("tblTitle").value = kept.title || ""; $("tblSource").value = kept.source || ""; $("tblColor").value = kept.color || "#1C2F86"; }
+    // 예시 위에 다른 표를 붙여넣으면 예시 제목은 지운다
+    $("tblText").addEventListener("input", () => { if (Object.values(TBL_SAMPLE).some((q) => q[0] === $("tblTitle").value)) $("tblTitle").value = ""; });
+    ["tblText", "tblTitle", "tblSource", "tblColor"].forEach((id) => $(id).addEventListener("input", later));
+    document.querySelectorAll("[data-tbl]").forEach((b) => (b.onclick = () => put(TBL_SAMPLE[b.dataset.tbl][1], TBL_SAMPLE[b.dataset.tbl][0])));
+    $("tblClear").onclick = () => { $("tblSource").value = ""; put(""); };
+    $("tblFile").onclick = () => $("tblFileInput").click();
+    $("tblFileInput").onchange = async (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) put(await fileText(f)); };
+    $("tblOpen").onclick = () => openSlides(tblHtml);
+    $("tblSave").onclick = () => saveSlides(tblHtml);
+  }
+  let tblOn = false;
+  function tblPanel() {
+    const on = S.panel === "table";
+    document.querySelector(".wrap").classList.toggle("tableon", on);
+    $("tblStage").hidden = !on;
+    if (on && !tblOn) tblRead();
+    tblOn = on;
+  }
+
   // ---------- 내보내기 ----------
   let downloadsCap = null;
   if (window.claude && typeof window.claude.use === "function") {
     downloadsCap = window.claude.use("downloads").catch(() => null);
+  }
+  /** 행정안전부 CSV 는 EUC-KR(CP949)인 경우가 많다: UTF-8 로 깨지면 EUC-KR 로 다시 읽는다 */
+  async function fileText(f) {
+    const buf = await f.arrayBuffer();
+    let text = new TextDecoder("utf-8").decode(buf);
+    if (text.includes("\uFFFD")) { try { text = new TextDecoder("euc-kr").decode(buf); } catch (err) { /* 그대로 */ } }
+    return text;
   }
   async function saveFile(filename, data, mime) {
     const cap = downloadsCap ? await downloadsCap : null;
@@ -1400,6 +1571,22 @@
       img.onerror = fail;
       img.src = url;
     });
+  }
+  // 그림이 아니라 글자로 남으므로 글꼴도 파일 안에 넣는다
+  async function slidesHtml() {
+    if (needsEmd()) await waitEmd();
+    return window.KRMapSlides.html(D, S, ctx, St, await embeddedFonts());
+  }
+  async function openSlides(make) {
+    const w = window.open("", "_blank"); // 누른 순간에 열어야 팝업 차단에 걸리지 않는다
+    try {
+      const html = await make();
+      if (!w) { toast("새 창이 막혀 있습니다. HTML 슬라이드 저장을 써 주세요"); return; }
+      w.location.href = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+    } catch (e) { if (w) w.close(); toast(e.message || "슬라이드를 만들지 못했습니다"); }
+  }
+  async function saveSlides(make) {
+    try { const html = await make(); await saveFile((new DOMParser().parseFromString(html, "text/html").title + "_슬라이드").replace(/[\\/:*?"<>|]/g, "_") + ".html", html, "text/html;charset=utf-8"); } catch (e) { toast(e.message || "슬라이드를 만들지 못했습니다"); }
   }
   function exportPNG() {
     const scene = D && freshScene();
